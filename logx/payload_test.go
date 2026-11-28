@@ -1,10 +1,14 @@
 package logx
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protodesc"
 	"google.golang.org/protobuf/reflect/protoreflect"
@@ -140,5 +144,125 @@ func TestTruncateRPCPayload(t *testing.T) {
 	}
 	if !strings.HasSuffix(got, wantSuffix) {
 		t.Fatalf("truncateRPCPayload() = %q, want suffix %q", got, wantSuffix)
+	}
+}
+
+func TestFormatRPCPayloadRedactsRepeatedAndMapFields(t *testing.T) {
+	message, descriptor := newCollectionTestMessage(t)
+
+	got := FormatRPCPayload(message)
+	for _, leaked := range []string{"secret-token-1", "secret-token-2", "map-secret", "13900139000"} {
+		if strings.Contains(got, leaked) {
+			t.Fatalf("FormatRPCPayload() leaked %q: %s", leaked, got)
+		}
+	}
+	var decoded map[string]any
+	require.NoError(t, json.Unmarshal([]byte(got), &decoded))
+	assert.Equal(t, []any{"***", "***"}, decoded["tokens"])
+	assert.Equal(t, map[string]any{"k1": "***", "k2": "***"}, decoded["secret"])
+	assert.Equal(t, []any{"139****9000"}, decoded["mobiles"])
+	assert.Equal(t, "normal", decoded["nickname"])
+
+	tokens := message.Get(descriptor.Fields().ByName("tokens")).List()
+	if tokens.Len() != 2 || tokens.Get(0).String() != "secret-token-1" {
+		t.Fatalf("FormatRPCPayload() mutated the original list: %v", tokens)
+	}
+	secret := message.Get(descriptor.Fields().ByName("secret")).Map()
+	if secret.Get(protoreflect.ValueOfString("k1").MapKey()).String() != "map-secret" {
+		t.Fatalf("FormatRPCPayload() mutated the original map: %v", secret)
+	}
+}
+
+func newCollectionTestMessage(t *testing.T) (*dynamicpb.Message, protoreflect.MessageDescriptor) {
+	t.Helper()
+
+	optional := descriptorpb.FieldDescriptorProto_LABEL_OPTIONAL
+	repeated := descriptorpb.FieldDescriptorProto_LABEL_REPEATED
+	stringType := descriptorpb.FieldDescriptorProto_TYPE_STRING
+	messageType := descriptorpb.FieldDescriptorProto_TYPE_MESSAGE
+	field := func(name string, number int32, label descriptorpb.FieldDescriptorProto_Label, kind descriptorpb.FieldDescriptorProto_Type, typeName string) *descriptorpb.FieldDescriptorProto {
+		descriptor := &descriptorpb.FieldDescriptorProto{
+			Name:   proto.String(name),
+			Number: proto.Int32(number),
+			Label:  &label,
+			Type:   &kind,
+		}
+		if typeName != "" {
+			descriptor.TypeName = proto.String(typeName)
+		}
+		return descriptor
+	}
+	mapEntry := func(name string) *descriptorpb.DescriptorProto {
+		return &descriptorpb.DescriptorProto{
+			Name: proto.String(name),
+			Field: []*descriptorpb.FieldDescriptorProto{
+				field("key", 1, optional, stringType, ""),
+				field("value", 2, optional, stringType, ""),
+			},
+			Options: &descriptorpb.MessageOptions{MapEntry: proto.Bool(true)},
+		}
+	}
+
+	file, err := protodesc.NewFile(&descriptorpb.FileDescriptorProto{
+		Name:    proto.String("logx_collection_test.proto"),
+		Package: proto.String("logx_test"),
+		Syntax:  proto.String("proto3"),
+		MessageType: []*descriptorpb.DescriptorProto{
+			{
+				Name: proto.String("Collections"),
+				Field: []*descriptorpb.FieldDescriptorProto{
+					field("tokens", 1, repeated, stringType, ""),
+					field("secret", 2, repeated, messageType, ".logx_test.Collections.SecretEntry"),
+					field("mobiles", 3, repeated, stringType, ""),
+					field("nickname", 4, optional, stringType, ""),
+				},
+				NestedType: []*descriptorpb.DescriptorProto{
+					mapEntry("SecretEntry"),
+				},
+			},
+		},
+	}, nil)
+	if err != nil {
+		t.Fatalf("failed to build test descriptor: %v", err)
+	}
+
+	descriptor := file.Messages().ByName("Collections")
+	message := dynamicpb.NewMessage(descriptor)
+	tokens := message.Mutable(descriptor.Fields().ByName("tokens")).List()
+	tokens.Append(protoreflect.ValueOfString("secret-token-1"))
+	tokens.Append(protoreflect.ValueOfString("secret-token-2"))
+	secret := message.Mutable(descriptor.Fields().ByName("secret")).Map()
+	secret.Set(protoreflect.ValueOfString("k1").MapKey(), protoreflect.ValueOfString("map-secret"))
+	secret.Set(protoreflect.ValueOfString("k2").MapKey(), protoreflect.ValueOfString("map-secret-2"))
+	mobiles := message.Mutable(descriptor.Fields().ByName("mobiles")).List()
+	mobiles.Append(protoreflect.ValueOfString("13900139000"))
+	message.Set(descriptor.Fields().ByName("nickname"), protoreflect.ValueOfString("normal"))
+	return message, descriptor
+}
+
+func TestTruncateUTF8Safe(t *testing.T) {
+	payload := strings.Repeat("中", 2000)
+
+	rpc := truncateRPCPayload(payload)
+	if !utf8.ValidString(rpc) {
+		t.Fatalf("truncateRPCPayload() produced invalid UTF-8: %q", rpc[len(rpc)-10:])
+	}
+	if !strings.HasSuffix(rpc, fmt.Sprintf("...(truncated, total %d bytes)", len(payload))) {
+		t.Fatalf("truncateRPCPayload() suffix = %q", rpc)
+	}
+
+	jsonLog := truncateJSONLog(payload, 1000)
+	if !utf8.ValidString(jsonLog) {
+		t.Fatalf("truncateJSONLog() produced invalid UTF-8: %q", jsonLog[len(jsonLog)-10:])
+	}
+	if !strings.HasPrefix(payload, strings.TrimSuffix(jsonLog, fmt.Sprintf("...(truncated, total %d bytes)", len(payload)))) {
+		t.Fatalf("truncateJSONLog() did not keep the original prefix")
+	}
+
+	if got := truncateUTF8("abc", 10); got != "abc" {
+		t.Fatalf("truncateUTF8() = %q, want abc", got)
+	}
+	if got := truncateUTF8("abc", 0); got != "" {
+		t.Fatalf("truncateUTF8() = %q, want empty", got)
 	}
 }

@@ -1,6 +1,7 @@
 GO ?= go
+GOLANGCI_LINT_VERSION ?= v2.15.0
 
-.PHONY: test test-race vet fmt tidy check-boundary
+.PHONY: test test-race vet fmt tidy check-boundary lint
 
 test:
 	$(GO) test ./...
@@ -20,7 +21,7 @@ fmt:
 
 tidy:
 	$(GO) mod tidy
-	cd hertz && $(GO) mod tidy
+	@echo "hertz 按发布 tag 引用核心库；v0.1.0 推送后执行: cd hertz && $(GO) mod tidy"
 
 check-boundary:
 	@if $(GO) list -deps ./... | grep -q 'github.com/cloudwego/hertz'; then \
@@ -28,3 +29,7 @@ check-boundary:
 		exit 1; \
 	fi
 	@echo "boundary ok"
+
+lint:
+	$(GO) run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_LINT_VERSION) run ./...
+	cd hertz && $(GO) run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_LINT_VERSION) run ./...

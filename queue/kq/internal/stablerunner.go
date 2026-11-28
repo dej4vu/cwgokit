@@ -88,7 +88,7 @@ func NewStableRunner[I, O any](fn func(I) O, opts ...StableRunnerOption) *Stable
 		handle:  fn,
 		ring:    ring,
 		runner:  NewTaskRunner(options.concurrency),
-		bufSize: uint64(options.bufferSize),
+		bufSize: uint64(options.bufferSize), // #nosec G115 -- bufferSize is validated >= 1 above
 		done:    make(chan struct{}),
 	}
 }

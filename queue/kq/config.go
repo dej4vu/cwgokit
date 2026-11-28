@@ -95,9 +95,9 @@ type ConsumerConfig struct {
 	MinBytes int
 	// MaxBytes 每次拉取最大字节数,默认 10MB
 	MaxBytes int
-	// MaxWait 最大等待时间(秒),默认 1。低流量 topic 下消息最迟等 MaxWait 才返回,
+	// MaxWait 最大等待时间,默认 1s。低流量 topic 下消息最迟等 MaxWait 才返回,
 	// 需要更高吞吐可调大。
-	MaxWait int
+	MaxWait time.Duration
 	// QueueCapacity Reader 内部预取队列容量,默认 100(rebalance 时按 generation 版本丢弃旧消息,不驱动重复时长)
 	QueueCapacity int
 
@@ -226,7 +226,7 @@ func ensureConfig(cfg *ConsumerConfig) {
 		cfg.MaxBytes = 10485760 // 10MB
 	}
 	if cfg.MaxWait <= 0 {
-		cfg.MaxWait = 1
+		cfg.MaxWait = time.Second
 	}
 	if cfg.QueueCapacity < 1 {
 		cfg.QueueCapacity = 100
@@ -278,7 +278,7 @@ func toReaderConfig(cfg ConsumerConfig, dialer *kafka.Dialer) kafka.ReaderConfig
 		StartOffset:       startOffset,
 		MinBytes:          cfg.MinBytes,
 		MaxBytes:          cfg.MaxBytes,
-		MaxWait:           time.Duration(cfg.MaxWait) * time.Second,
+		MaxWait:           cfg.MaxWait,
 		QueueCapacity:     cfg.QueueCapacity,
 		SessionTimeout:    cfg.SessionTimeout,
 		HeartbeatInterval: cfg.HeartbeatInterval,

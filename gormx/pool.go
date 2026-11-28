@@ -34,7 +34,7 @@ func DefaultPoolConfig() PoolConfig {
 	return PoolConfig{
 		MaxIdleConns:    20,               // 保持少量空闲连接，适应微服务负载
 		MaxOpenConns:    100,              // 单服务最大连接数
-		ConnMaxLifetime: 10 * time.Minute, // 防止连接老化，MySQL 默认 10 分钟 wait_timeout
+		ConnMaxLifetime: 10 * time.Minute, // 防止连接老化；MySQL 默认 wait_timeout 为 28800s（8 小时），10 分钟是业务经验值
 		ConnMaxIdleTime: time.Minute * 5,  // 空闲连接 5 分钟后关闭（避免长时间任务导致连接失效）
 	}
 }

@@ -6,8 +6,9 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/cloudwego/kitex/pkg/klog"
 	"github.com/segmentio/kafka-go"
+
+	"github.com/dej4vu/cwgokit/logx"
 )
 
 // kafkaWriter 是 Pusher 依赖的写入能力。用接口隔离 kafka-go,
@@ -41,7 +42,7 @@ type Pusher struct {
 
 // NewPusher 创建 Pusher。默认同步推送;传 WithAsyncPush 切换为异步攒批。
 func NewPusher(cfg ProducerConfig, opts ...PushOption) *Pusher {
-	klog.Infof("[kq] creating pusher for topic: %s, brokers: %v", cfg.Topic, cfg.Brokers)
+	logx.Infof("[kq] creating pusher for topic: %s, brokers: %v", cfg.Topic, cfg.Brokers)
 
 	// 先解析选项:WithBalancer 会改写 cfg,必须在构造 writer 之前生效。
 	options := resolvePushOptions(opts...)
@@ -50,11 +51,11 @@ func NewPusher(cfg ProducerConfig, opts ...PushOption) *Pusher {
 	}
 	writer := newKafkaWriter(cfg)
 	if cfg.FlushInterval > 0 {
-		klog.Warnf("[kq] ProducerConfig.FlushInterval is deprecated and no longer takes effect, "+
+		logx.Warnf("[kq] ProducerConfig.FlushInterval is deprecated and no longer takes effect, "+
 			"use BatchLinger instead: topic: %s, flush_interval: %d", cfg.Topic, cfg.FlushInterval)
 	}
 
-	klog.Infof("[kq] pusher created for topic: %s, batchSize: %d, batchTimeout: %v",
+	logx.Infof("[kq] pusher created for topic: %s, batchSize: %d, batchTimeout: %v",
 		cfg.Topic, writer.BatchSize, writer.BatchTimeout)
 	return newPusherWithWriter(cfg, writer, options)
 }
@@ -155,15 +156,15 @@ func toKafkaBalancer(b Balancer) kafka.Balancer {
 // Close 关闭 Pusher。
 // 异步模式下先刷出缓冲中的消息并等待写出完成;同步模式下所有 Push* 已完成,无需刷新。
 func (p *Pusher) Close() error {
-	klog.Infof("[kq] closing pusher for topic: %s", p.topic)
+	logx.Infof("[kq] closing pusher for topic: %s", p.topic)
 	if p.executor != nil {
 		p.executor.Wait()
 	}
 	if err := p.producer.Close(); err != nil {
-		klog.Errorf("[kq] close pusher failed, topic: %s, error: %v", p.topic, err)
+		logx.Errorf("[kq] close pusher failed, topic: %s, error: %v", p.topic, err)
 		return err
 	}
-	klog.Infof("[kq] pusher closed, topic: %s", p.topic)
+	logx.Infof("[kq] pusher closed, topic: %s", p.topic)
 	return nil
 }
 
@@ -234,12 +235,12 @@ func toKafkaMessage(key, value []byte, headers map[string]string) kafka.Message 
 // write 调用底层 writer 并统一记录失败日志。
 func (p *Pusher) write(ctx context.Context, msgs []kafka.Message) error {
 	if err := p.producer.WriteMessages(ctx, msgs...); err != nil {
-		klog.Errorf("[kq] write message failed, topic: %s, count: %d, key: %s, error: %v",
+		logx.Errorf("[kq] write message failed, topic: %s, count: %d, key: %s, error: %v",
 			p.topic, len(msgs), string(msgs[0].Key), err)
 		return err
 	}
 
-	klog.Infof("[kq] message sent, topic: %s, count: %d, size: %d bytes",
+	logx.Debugf("[kq] message sent, topic: %s, count: %d, size: %d bytes",
 		p.topic, len(msgs), totalSize(msgs))
 	return nil
 }

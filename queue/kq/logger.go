@@ -4,12 +4,12 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/cloudwego/kitex/pkg/klog"
+	"github.com/dej4vu/cwgokit/logx"
 	"github.com/segmentio/kafka-go"
 )
 
 // kafka-go 的 Reader/Writer 内部通过 Logger / ErrorLogger 上报底层事件,
-// 不设置这两个字段时事件全部被静默。这里桥接到 klog,使下列信息可见:
+// 不设置这两个字段时事件全部被静默。这里桥接到 logx,使下列信息可见:
 //
 //   - 消费端:分区订阅(rebalance 分配)、offset seek、broker 读取失败(网络重连)、
 //     分区 reader 重建、消费组协调错误、offset 越界。
@@ -23,12 +23,12 @@ var (
 		// 属正常现象,但每 MaxWait 每分区一条会刷屏,降级到 DEBUG。其余 INFO 事件(rebalance
 		// 订阅/seek、消费组 loop 等)与 ErrorLogger 不受影响。
 		if strings.HasPrefix(format, "no messages received from kafka within the allocated time") {
-			klog.Debugf("[kq] %s", msg)
+			logx.Debugf("[kq] %s", msg)
 			return
 		}
-		klog.Infof("[kq] %s", msg)
+		logx.Infof("[kq] %s", msg)
 	})
 	kafkaErrorLogger = kafka.LoggerFunc(func(format string, args ...any) {
-		klog.Errorf("[kq] %s", strings.TrimRight(fmt.Sprintf(format, args...), "\n\r "))
+		logx.Errorf("[kq] %s", strings.TrimRight(fmt.Sprintf(format, args...), "\n\r "))
 	})
 )

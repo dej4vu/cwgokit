@@ -4,3 +4,6 @@ use (
 	.
 	./hertz
 )
+
+// 本地联调：网关库按发布版本引用核心库，workspace 指回当前工作树。
+replace github.com/dej4vu/cwgokit v0.1.0 => ./

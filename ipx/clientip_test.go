@@ -106,3 +106,25 @@ func TestNormalize(t *testing.T) {
 		}
 	}
 }
+
+func TestResolveWithHops(t *testing.T) {
+	forwardedFor := "9.9.9.9, 183.46.71.16, 47.123.117.94"
+	cases := []struct {
+		hops int
+		want string
+	}{
+		{0, "47.123.117.94"},
+		{1, "183.46.71.16"},
+		{2, "9.9.9.9"},
+		{3, "9.9.9.9"},
+		{-1, "47.123.117.94"},
+	}
+	for _, tc := range cases {
+		if got := ResolveWithHops(forwardedFor, "", "", tc.hops); got != tc.want {
+			t.Fatalf("ResolveWithHops(hops=%d) = %q, want %q", tc.hops, got, tc.want)
+		}
+	}
+	if got := Resolve(forwardedFor, "", ""); got != "183.46.71.16" {
+		t.Fatalf("Resolve() = %q, want the second-to-last entry", got)
+	}
+}

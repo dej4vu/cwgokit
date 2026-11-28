@@ -5,14 +5,14 @@ import (
 	"fmt"
 	"runtime/debug"
 
-	"github.com/cloudwego/kitex/pkg/klog"
+	"github.com/dej4vu/cwgokit/logx"
 )
 
 // ErrHandlerPanic 是 handler panic 被转成 error 时的哨兵,可用 errors.Is 识别。
 var ErrHandlerPanic = errors.New("handler panic")
 
 // Recover 用于 defer:先执行 cleanups,再捕获 panic 并记录日志。
-// 与上游 go-zero core/rescue/recover.go 的差异:用 klog 替代 logx。
+// 与上游 go-zero core/rescue/recover.go 的差异:日志走 cwgokit/logx。
 //
 // 注意 cleanups 不是被保护的函数:它们在 recover 之前执行。要保护 fn,
 // 写法是 `defer Recover(); fn()`,对应上游的 threading.RunSafe。
@@ -21,7 +21,7 @@ func Recover(cleanups ...func()) {
 		cleanup()
 	}
 	if p := recover(); p != nil {
-		klog.Errorf("[kq] panic recovered: %v\n%s", p, debug.Stack())
+		logx.Errorf("[kq] panic recovered: %v\n%s", p, debug.Stack())
 	}
 }
 

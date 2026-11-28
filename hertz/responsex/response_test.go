@@ -88,7 +88,7 @@ func TestSendErrResponseIgnoresMessageText(t *testing.T) {
 	for name, err := range cases {
 		t.Run(name, func(t *testing.T) {
 			body := perform(t, func(c *app.RequestContext) { SendErrResponse(context.Background(), c, 400, err) })
-			if !strings.Contains(body, `"code":10000`) || !strings.Contains(body, `"msg":"服务繁忙，请稍后再试"`) {
+			if !strings.Contains(body, `"code":10004`) || !strings.Contains(body, `"msg":"服务繁忙，请稍后再试"`) {
 				t.Fatalf("non-biz error should map to busy regardless of text: %s", body)
 			}
 		})

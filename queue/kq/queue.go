@@ -13,7 +13,7 @@ import (
 	"github.com/dej4vu/cwgokit/queue/kq/internal"
 	"github.com/dej4vu/cwgokit/queue/kq/message"
 
-	"github.com/cloudwego/kitex/pkg/klog"
+	"github.com/dej4vu/cwgokit/logx"
 	"github.com/segmentio/kafka-go"
 	_ "github.com/segmentio/kafka-go/gzip"
 	_ "github.com/segmentio/kafka-go/lz4"
@@ -102,7 +102,7 @@ func NewQueue(cfg ConsumerConfig, h handler.Handler, opts ...QueueOption) (*Queu
 		dlq = options.dlqPublisher
 	}
 
-	klog.Infof("[kq] queue created, topic: %s, group: %s, dlq: %s, maxRetries: %d",
+	logx.Infof("[kq] queue created, topic: %s, group: %s, dlq: %s, maxRetries: %d",
 		topicLabel(cfg), cfg.Group, cfg.DlqTopic, cfg.MaxRetries)
 
 	return newQueue(cfg, h, reader, dlq, options.errorHandler, options.failureHandler), nil
@@ -112,7 +112,7 @@ func NewQueue(cfg ConsumerConfig, h handler.Handler, opts ...QueueOption) (*Queu
 func MustNewQueue(cfg ConsumerConfig, h handler.Handler, opts ...QueueOption) *Queue {
 	q, err := NewQueue(cfg, h, opts...)
 	if err != nil {
-		klog.Fatalf("[kq] create queue failed: %v", err)
+		logx.Fatalf("[kq] create queue failed: %v", err)
 	}
 	return q
 }
@@ -171,7 +171,7 @@ func (q *Queue) Start() {
 	defer close(q.done)
 	defer internal.Recover()
 
-	klog.Infof("[kq] queue starting, topic: %s, group: %s", topicLabel(q.cfg), q.cfg.Group)
+	logx.Infof("[kq] queue starting, topic: %s, group: %s", topicLabel(q.cfg), q.cfg.Group)
 	if q.cfg.Processors > 0 {
 		q.startConcurrent()
 		return
@@ -187,12 +187,12 @@ func (q *Queue) fetch(into func(*kafka.Message)) {
 		msg, err := q.reader.FetchMessage(q.fetchCtx)
 		if err != nil {
 			if q.fetchCtx.Err() != nil {
-				klog.Infof("[kq] queue stopped, topic: %s, group: %s", topicLabel(q.cfg), q.cfg.Group)
+				logx.Infof("[kq] queue stopped, topic: %s, group: %s", topicLabel(q.cfg), q.cfg.Group)
 				return
 			}
 			// broker 不可达等持续失败:指数退避,避免紧循环刷日志。
 			delay := backoff.next()
-			klog.Errorf("[kq] fetch message failed, topic: %s, retry in %v, error: %v",
+			logx.Errorf("[kq] fetch message failed, topic: %s, retry in %v, error: %v",
 				topicLabel(q.cfg), delay, err)
 			backoff.wait(q.fetchCtx, delay)
 			continue
@@ -217,7 +217,7 @@ type concurrentResult struct {
 // StableRunner 保证结果按 push 顺序被取出,因此 offset 提交不会越过未完成的消息。
 // 在途消息数受 StableRunner 缓冲区大小限制,fetch 会在缓冲区满时自然背压。
 func (q *Queue) startConcurrent() {
-	klog.Infof("[kq] queue starting with %d processors, topic: %s, group: %s",
+	logx.Infof("[kq] queue starting with %d processors, topic: %s, group: %s",
 		q.cfg.Processors, topicLabel(q.cfg), q.cfg.Group)
 
 	runner := internal.NewStableRunner(q.processConcurrent,
@@ -236,7 +236,7 @@ func (q *Queue) startConcurrent() {
 	q.fetch(func(msg *kafka.Message) {
 		if err := runner.Push(msg); err != nil {
 			// 只在 runner 已关闭(停机)时发生:这条消息不处理、不提交,下次启动重新消费。
-			klog.Warnf("[kq] message dropped on shutdown, topic: %s, partition: %d, offset: %d",
+			logx.Warnf("[kq] message dropped on shutdown, topic: %s, partition: %d, offset: %d",
 				msg.Topic, msg.Partition, msg.Offset)
 		}
 	})
@@ -270,7 +270,7 @@ func (q *Queue) commitLoop(runner *internal.StableRunner[*kafka.Message, *concur
 			if q.stopping() {
 				// 停机中的失败不转投 DLQ,也不提交;它之后的消息同样不提交,
 				// 否则会越过它、把它丢掉。全部留给下次启动重新消费。
-				klog.Warnf("[kq] concurrent commit halted on shutdown, topic: %s, partition: %d, offset: %d, error: %v",
+				logx.Warnf("[kq] concurrent commit halted on shutdown, topic: %s, partition: %d, offset: %d, error: %v",
 					res.msg.Topic, res.msg.Partition, res.msg.Offset, res.err)
 				halted = true
 				continue
@@ -288,7 +288,7 @@ func (q *Queue) consumeOne(msg *kafka.Message) {
 	if err != nil {
 		if q.stopping() {
 			// 停机中:失败很可能只是 ctx 被取消。不转投 DLQ、不提交,留给下次启动。
-			klog.Warnf("[kq] in-flight message not committed on shutdown, topic: %s, partition: %d, offset: %d, error: %v",
+			logx.Warnf("[kq] in-flight message not committed on shutdown, topic: %s, partition: %d, offset: %d, error: %v",
 				msg.Topic, msg.Partition, msg.Offset, err)
 			return
 		}
@@ -304,12 +304,12 @@ func (q *Queue) commit(msg *kafka.Message, elapsed time.Duration) {
 	defer cancel()
 
 	if err := q.reader.CommitMessages(ctx, *msg); err != nil {
-		klog.Errorf("[kq] commit failed, topic: %s, partition: %d, offset: %d, duration: %v, error: %v",
+		logx.Errorf("[kq] commit failed, topic: %s, partition: %d, offset: %d, duration: %v, error: %v",
 			msg.Topic, msg.Partition, msg.Offset, elapsed, err)
 		return
 	}
 	q.trackCommitted(msg)
-	klog.Debugf("[kq] message committed, topic: %s, partition: %d, offset: %d, duration: %v",
+	logx.Debugf("[kq] message committed, topic: %s, partition: %d, offset: %d, duration: %v",
 		msg.Topic, msg.Partition, msg.Offset, elapsed)
 }
 
@@ -399,7 +399,7 @@ func (q *Queue) handleWithRetry(ctx context.Context, msg *kafka.Message) (int, e
 		if !sleepCtx(ctx, delay) {
 			return attempt, err // Stop 中断,按最后一次错误走失败分支
 		}
-		klog.Warnf("[kq] retrying message, topic: %s, partition: %d, offset: %d, attempt: %d/%d, delay: %v, last error: %v",
+		logx.Warnf("[kq] retrying message, topic: %s, partition: %d, offset: %d, attempt: %d/%d, delay: %v, last error: %v",
 			msg.Topic, msg.Partition, msg.Offset, attempt, q.cfg.MaxRetries, delay, err)
 	}
 }
@@ -432,7 +432,7 @@ func (q *Queue) handleFailure(ctx context.Context, msg *kafka.Message, attempts 
 		return
 	}
 	info.DeadLettered = true
-	klog.Warnf("[kq] message dead-lettered, topic: %s, partition: %d, offset: %d, dlq: %s, retries: %d, error: %v",
+	logx.Warnf("[kq] message dead-lettered, topic: %s, partition: %d, offset: %d, dlq: %s, retries: %d, error: %v",
 		msg.Topic, msg.Partition, msg.Offset, q.cfg.DlqTopic, env.Retries, err)
 	// DLQ 已持久化失败消息,errorHandler 仍照常记录(如 ErrorStore 旁路审计)
 	q.reportFailure(ctx, msg, info, err)
@@ -476,7 +476,7 @@ func (q *Queue) Stop() {
 
 func (q *Queue) stop() {
 	label := topicLabel(q.cfg)
-	klog.Infof("[kq] stopping queue, topic: %s, group: %s", label, q.cfg.Group)
+	logx.Infof("[kq] stopping queue, topic: %s, group: %s", label, q.cfg.Group)
 
 	// 1. 先停拉取,再中断在途 handler 的退避等待。
 	q.fetchCancel()
@@ -488,7 +488,7 @@ func (q *Queue) stop() {
 		select {
 		case <-q.done:
 		case <-time.After(q.cfg.ShutdownTimeout):
-			klog.Errorf("[kq] shutdown timeout (%v) with messages still in flight; uncommitted messages will be consumed again after restart, topic: %s",
+			logx.Errorf("[kq] shutdown timeout (%v) with messages still in flight; uncommitted messages will be consumed again after restart, topic: %s",
 				q.cfg.ShutdownTimeout, label)
 		}
 	default:
@@ -496,15 +496,15 @@ func (q *Queue) stop() {
 
 	// 3. 释放资源。reader.Close 会让仍在 FetchMessage 上的 goroutine 返回。
 	if err := q.reader.Close(); err != nil {
-		klog.Errorf("[kq] close reader failed, topic: %s, error: %v", label, err)
+		logx.Errorf("[kq] close reader failed, topic: %s, error: %v", label, err)
 	}
 	if q.dlq != nil {
 		if err := q.dlq.Close(); err != nil {
-			klog.Errorf("[kq] close dlq writer failed, topic: %s, dlq: %s, error: %v",
+			logx.Errorf("[kq] close dlq writer failed, topic: %s, dlq: %s, error: %v",
 				label, q.cfg.DlqTopic, err)
 		}
 	}
-	klog.Infof("[kq] queue stopped, topic: %s, group: %s, last_committed: %s",
+	logx.Infof("[kq] queue stopped, topic: %s, group: %s, last_committed: %s",
 		label, q.cfg.Group, formatCommitted(q.lastCommitted()))
 }
 
@@ -607,11 +607,11 @@ func defaultErrorHandler(cfg ConsumerConfig, redact func(topic string, value []b
 	return func(_ context.Context, msg message.Message, err error) {
 		view := buildErrorLogView(cfg, msg, err, redact)
 		if view.lost {
-			klog.Errorf("[kq] consume error, message lost, topic: %s, group: %s, partition: %d, offset: %d, error: %v, value: %s",
+			logx.Errorf("[kq] consume error, message lost, topic: %s, group: %s, partition: %d, offset: %d, error: %v, value: %s",
 				msg.Topic, cfg.Group, msg.Partition, msg.Offset, err, view.payload)
 			return
 		}
-		klog.Errorf("[kq] consume error, topic: %s, group: %s, partition: %d, offset: %d, error: %v, value_bytes: %d",
+		logx.Errorf("[kq] consume error, topic: %s, group: %s, partition: %d, offset: %d, error: %v, value_bytes: %d",
 			msg.Topic, cfg.Group, msg.Partition, msg.Offset, err, len(msg.Value()))
 	}
 }

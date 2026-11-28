@@ -5,7 +5,7 @@ go 1.25.0
 require (
 	github.com/cloudwego/hertz v0.10.6
 	github.com/cloudwego/kitex v0.16.4
-	github.com/dej4vu/cwgokit v0.0.0-00010101000000-000000000000
+	github.com/dej4vu/cwgokit v0.1.0
 	github.com/google/uuid v1.6.0
 	github.com/hertz-contrib/cors v0.1.0
 	google.golang.org/protobuf v1.36.12
@@ -29,5 +29,3 @@ require (
 	golang.org/x/sys v0.33.0 // indirect
 	google.golang.org/genproto/googleapis/rpc v0.0.0-20250303144028-a0af3efb3deb // indirect
 )
-
-replace github.com/dej4vu/cwgokit => ../

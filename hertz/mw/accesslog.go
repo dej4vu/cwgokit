@@ -22,7 +22,12 @@ const (
 // NewAccessLog 返回请求 ID 与访问日志中间件。
 // 字段包含 requestId、query、请求体与响应体；敏感字段由 logx 脱敏。
 func NewAccessLog() []app.HandlerFunc {
-	return []app.HandlerFunc{requestID(), accessLog()}
+	return NewAccessLogWithOptions([]string{"platform", "deviceId", "appVersion"})
+}
+
+// NewAccessLogWithOptions 与 NewAccessLog 相同，但可以指定要额外记录的请求头。
+func NewAccessLogWithOptions(extraHeaders []string) []app.HandlerFunc {
+	return []app.HandlerFunc{requestID(), accessLog(extraHeaders)}
 }
 
 func requestID() app.HandlerFunc {
@@ -60,19 +65,19 @@ func isValidRequestID(id string) bool {
 	return true
 }
 
-func accessLog() app.HandlerFunc {
+func accessLog(extraHeaders []string) app.HandlerFunc {
 	return func(ctx context.Context, c *app.RequestContext) {
 		start := time.Now()
 		c.Next(ctx)
 
 		contentType := c.Request.Header.Get("Content-Type")
-		ip := c.ClientIP()
+		ip := ClientIP(c)
 		ipLocation := iplocator.Location(ip)
 		if ipLocation == "" {
 			ipLocation = "未知"
 		}
 		hlog.CtxInfof(ctx,
-			"[%s] %d - %s [%s] %s %s %s ip=%s ipLocation=%s ua=[%s] platform=%s deviceId=%s appVersion=%s ctype=%s - reqBody:[%s] resBody:[%s]",
+			"[%s] %d - %s [%s] %s %s %s ip=%s ipLocation=%s ua=[%s]%s ctype=%s - reqBody:[%s] resBody:[%s]",
 			time.Now().Format("15:04:05"),
 			c.Response.StatusCode(),
 			time.Since(start),
@@ -83,12 +88,24 @@ func accessLog() app.HandlerFunc {
 			ip,
 			ipLocation,
 			string(c.Request.Header.UserAgent()),
-			c.Request.Header.Get("platform"),
-			c.Request.Header.Get("deviceId"),
-			c.Request.Header.Get("appVersion"),
+			formatExtraHeaders(c, extraHeaders),
 			contentType,
 			logx.FormatJSONPayload(c.Request.Body(), contentType, maxRequestBodyLogSize),
 			logx.FormatJSONPayload(c.Response.Body(), c.Response.Header.Get("Content-Type"), maxResponseBodyLogSize),
 		)
 	}
+}
+
+func formatExtraHeaders(c *app.RequestContext, headers []string) string {
+	if len(headers) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	for _, header := range headers {
+		b.WriteByte(' ')
+		b.WriteString(header)
+		b.WriteByte('=')
+		b.WriteString(c.Request.Header.Get(header))
+	}
+	return b.String()
 }

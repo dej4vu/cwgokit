@@ -41,7 +41,7 @@ func SendErrResponse(ctx context.Context, c *app.RequestContext, _ int, err erro
 		return
 	}
 	hlog.CtxErrorf(ctx, "gateway error: %v", err)
-	sendError(c, int32(errno.Params), busyMessage)
+	sendError(c, int32(errno.ServiceErr), busyMessage)
 }
 
 // SendBindErrorResponse 处理请求绑定分支的错误：到达这里的错误一定来自

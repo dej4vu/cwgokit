@@ -264,29 +264,6 @@ func TestNewCountCache_DefaultTTL(t *testing.T) {
 	assert.Equal(t, 5*time.Minute, countCache.defaultTTL)
 }
 
-func TestCountCache_SetKeyPrefix(t *testing.T) {
-	mr, err := miniredis.Run()
-	assert.NoError(t, err)
-	defer mr.Close()
-
-	redisClient := redis.NewClient(&redis.Options{
-		Addr: mr.Addr(),
-	})
-
-	countCache := NewCountCache(redisClient, 3*time.Minute)
-
-	// 默认前缀是 "count"
-	assert.Equal(t, "count", countCache.keyPrefix)
-
-	// 设置新前缀
-	countCache.SetKeyPrefix("note_count")
-	assert.Equal(t, "note_count", countCache.keyPrefix)
-
-	// 传入空字符串不生效
-	countCache.SetKeyPrefix("")
-	assert.Equal(t, "note_count", countCache.keyPrefix)
-}
-
 func TestCountCache_GetOrComputeByCond(t *testing.T) {
 	mr, err := miniredis.Run()
 	assert.NoError(t, err)

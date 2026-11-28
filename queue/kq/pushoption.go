@@ -4,9 +4,9 @@ import (
 	"context"
 	"time"
 
-	"github.com/cloudwego/kitex/pkg/klog"
 	"github.com/segmentio/kafka-go"
 
+	"github.com/dej4vu/cwgokit/logx"
 	"github.com/dej4vu/cwgokit/queue/kq/internal"
 )
 
@@ -115,7 +115,7 @@ func (e *asyncExecutor) write(records []Record) {
 		msgs = append(msgs, toKafkaMessage(rec.Key, rec.Value, rec.Headers))
 	}
 	if err := e.writer.WriteMessages(context.Background(), msgs...); err != nil {
-		klog.Errorf("[kq] async write failed, topic: %s, count: %d, error: %v", e.topic, len(records), err)
+		logx.Errorf("[kq] async write failed, topic: %s, count: %d, error: %v", e.topic, len(records), err)
 		if e.onError != nil {
 			e.onError(records, err)
 		}

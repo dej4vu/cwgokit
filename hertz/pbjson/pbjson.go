@@ -142,5 +142,5 @@ func isNilMessage(m proto.Message) bool {
 		return true
 	}
 	v := reflect.ValueOf(m)
-	return v.Kind() == reflect.Ptr && v.IsNil()
+	return v.Kind() == reflect.Pointer && v.IsNil()
 }

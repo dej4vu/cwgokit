@@ -7,10 +7,11 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/cloudwego/kitex/pkg/klog"
 	"github.com/segmentio/kafka-go"
 	"github.com/segmentio/kafka-go/sasl"
 	"github.com/segmentio/kafka-go/sasl/plain"
+
+	"github.com/dej4vu/cwgokit/logx"
 )
 
 // authConfig 是消费端与生产端共用的认证配置,保证两者对 SASL/TLS 的语义一致。
@@ -55,10 +56,10 @@ func (a authConfig) tlsConfig() (*tls.Config, error) {
 	}
 
 	if a.SkipTLSVerify {
-		klog.Warnf("[kq] TLS certificate verification is DISABLED (SkipTLSVerify), topic: %s, ca: %s "+
+		logx.Warnf("[kq] TLS certificate verification is DISABLED (SkipTLSVerify), topic: %s, ca: %s "+
 			"—— 仅应在开发/自签环境使用", a.label, a.CaFile)
 	}
-	return &tls.Config{RootCAs: pool, InsecureSkipVerify: a.SkipTLSVerify}, nil
+	return &tls.Config{RootCAs: pool, InsecureSkipVerify: a.SkipTLSVerify}, nil // #nosec G402 -- explicit opt-in for dev/self-signed environments
 }
 
 // dialer 返回消费端(kafka.Reader)使用的拨号器。无认证时返回 nil。
@@ -94,10 +95,10 @@ func (a authConfig) transport() (*kafka.Transport, error) {
 
 func (a authConfig) logEnabled() {
 	if a.saslMechanism() != nil {
-		klog.Infof("[kq] SASL enabled, topic: %s", a.label)
+		logx.Infof("[kq] SASL enabled, topic: %s", a.label)
 	}
 	if a.CaFile != "" {
-		klog.Infof("[kq] TLS enabled with CA %s (verify=%v), topic: %s",
+		logx.Infof("[kq] TLS enabled with CA %s (verify=%v), topic: %s",
 			a.CaFile, !a.SkipTLSVerify, a.label)
 	}
 }

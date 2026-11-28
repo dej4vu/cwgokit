@@ -37,6 +37,9 @@ CloudWeGo 服务端运行时组件库：Kitex RPC 与 Hertz 网关共用的缓�
 | `redislock` | 基于 Redis 的分布式锁 |
 | `serversuite` | Kitex 服务端公共套件（注册中心、配置中心、tracing、日志中间件） |
 
+`queue/kq` 的停机语义、DLQ 信封 v2 与 `Permanent` 用法见
+[queue/kq/README.md](queue/kq/README.md)。
+
 网关库：
 
 | 包 | 内容 |
@@ -75,16 +78,62 @@ code, msg, ok := errno.From(err)
 
 ## 使用
 
-仓库发布前，业务工程用 `replace` 指向本地路径：
+核心库：
 
 ```go
-require github.com/dej4vu/cwgokit v0.0.0-00010101000000-000000000000
-
-replace github.com/dej4vu/cwgokit => ../cwgokit
+require github.com/dej4vu/cwgokit v0.1.0
 ```
 
-网关工程额外引入 `github.com/dej4vu/cwgokit/hertz`，并把它 replace 到
-`../cwgokit/hertz`。
+网关工程额外引入：
+
+```go
+require github.com/dej4vu/cwgokit/hertz v0.1.0
+```
+
+两个 module 版本保持同步：核心库打 `vX.Y.Z`，网关库打 `hertz/vX.Y.Z`，两个 tag
+指向同一个提交，网关库的 `require github.com/dej4vu/cwgokit` 指向同版本的 `vX.Y.Z`。
+本地联调由 `go.work` 的 workspace `replace` 指回当前工作树，`hertz/go.mod` 本身
+不保留 `replace`。
+
+## 使用约束
+
+### cachex
+
+- `QueryCond.Where` / `Args` 由调用方负责参数化，库不会改写 SQL；`Order` 只接受
+  `字段 [ASC|DESC]`，字段名必须匹配 `^[A-Za-z_][A-Za-z0-9_]*$`，多字段用切片传入。
+- `Update` 是**全量覆盖**：实体零值也会写库；只需要改部分列时用
+  `UpdateFields(ctx, id, map[string]any)`。
+- 配置了 `Namespace` 时，实体缓存 key 为 `{namespace}:{keyFunc(id)}`。不同实体
+  共用同一 `keyFunc` 也不会互相覆盖；修改 `Namespace` 会让旧 key 只能等待 TTL 过期。
+- 条件查询缓存带版本号（`{namespace}:query:{version}:{hash}`）。`Create` /
+  `Update` / `UpdateFields` / `Delete` 会 `INCR` 版本号，写入后条件查询立即可见。
+- `CountCache` 的 TTL 与 key 前缀在构造时确定，不提供运行时修改方法。
+
+### responsex
+
+| 函数 | 使用场景 | 错误码 |
+|---|---|---|
+| `SendSuccessResponse` | 成功响应 | `0` |
+| `SendBindErrorResponse` | 请求绑定失败（JSON 非法、字段类型不符、缺参等） | `10000` + “请求参数不合法” |
+| `SendErrResponse` | 业务分支错误 | 业务错误原样透传；RPC/内部错误统一 `10004` + “服务繁忙” |
+
+`BindConfig()` 作为 `server.New` 的 option 传入，让 proto 请求体走 protojson，
+64 位整数同时接受字符串和数字。`mw.BearerToken` 从 `Authorization` 头提取令牌，
+兼容 `Bearer ` 前缀与裸令牌。
+
+### ipx
+
+默认拓扑是“客户端 → CDN/SLB → nginx → 网关”，nginx 在 `X-Forwarded-For` 末尾
+追加一跳，因此 `ipx.Resolve` 取倒数第二项，忽略客户端伪造的前缀。拓扑不同（例如
+多一层代理）时用 `ipx.ResolveWithHops(..., trustedProxyHops)` 显式指定可信跳数。
+
+### hertz/mw
+
+- `NewCORS(allowOrigins)`：传空切片等价于 `["*"]`；通配来源时自动关闭
+  `AllowCredentials`，避免浏览器的非法组合。来源白名单明确时才允许携带凭证。
+- `NewAccessLog()` 默认记录 `platform` / `deviceId` / `appVersion`；
+  `NewAccessLogWithOptions([]string{...})` 可替换为任意请求头。
+- 访问日志与 `mw.ClientIP` 共用 `ipx` 的解析结果，业务层拿到的 IP 与日志一致。
 
 ## 开发
 
@@ -92,9 +141,15 @@ replace github.com/dej4vu/cwgokit => ../cwgokit
 make test          # 两个模块的单元测试
 make test-race     # 竞态检测
 make vet           # go vet
+make lint          # golangci-lint（固定版本，两个模块）
 make check-boundary # 校验核心库未引入 Hertz
-make tidy          # 同步两个模块的 go.mod
+make tidy          # 同步核心库 go.mod；hertz 待核心库发版后单独 tidy
 ```
+
+`hertz/go.mod` 按发布版本 `v0.1.0` 引用核心库，不含 `replace`。本地开发由
+`go.work` 的 workspace `replace` 指回当前工作树，因此构建与测试不依赖已发布
+版本；但 `go mod tidy` 不做 workspace 替换，需等 `v0.1.0` tag 推送后在
+`hertz/` 目录单独执行 `go mod tidy`。
 
 Kafka 集成测试在本地 broker 不可达时自动跳过；IP 归属地测试需要设置
 `CWGOKIT_IP2REGION_DB` 指向 `ip2region_v4.xdb`。

@@ -54,6 +54,7 @@ func (b *backoff) next() time.Duration {
 	}
 	delay := b.current
 	if b.jitter > 0 {
+		// #nosec G404 -- retry jitter does not need a cryptographic RNG
 		delay += time.Duration(rand.Int64N(int64(float64(b.current)*b.jitter) + 1))
 	}
 	b.current = min(time.Duration(float64(b.current)*b.mult), b.max)

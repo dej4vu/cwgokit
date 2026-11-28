@@ -271,29 +271,29 @@
 
 | 编号 | 状态 | 备注 |
 |---|---|---|
-| T00 | 待开始 | |
-| T01 | 待开始 | |
-| T02 | 待开始 | |
-| T03 | 待开始 | |
-| T04 | 待开始 | |
-| T05 | 待开始 | |
-| T06 | 待开始 | |
-| T07 | 待开始 | |
-| T08 | 待开始 | |
-| T09 | 待开始 | |
-| T10 | 待开始 | |
-| T11 | 待开始 | |
-| T12 | 待开始 | |
-| T13 | 待开始 | |
-| T14 | 待开始 | |
-| T15 | 待开始 | |
-| T16 | 待开始 | |
-| T17 | 待开始 | |
-| T18 | 待开始 | |
-| T19 | 待开始 | |
-| T20 | 待开始 | |
-| T21 | 待开始 | |
-| T22 | 待开始 | |
-| T23 | 待开始 | |
-| T24 | 待开始 | |
-| T25 | 待开始 | |
+| T00 | 已完成 | 基线提交 `4ea0aab` |
+| T01 | 已完成 | `Order` 改为 `[]string` 并做字段/方向校验；新增注入用例 |
+| T02 | 已完成 | repeated string 与 map<string,string> 脱敏；兼容复数敏感字段名 |
+| T03 | 已完成 | `ConfigCenterNodes` 显式传入；`Options()` 返回 error；删除库内 `os.Getenv` |
+| T04 | 已完成 | `truncateUTF8` 统一两处截断；新增 UTF-8 用例 |
+| T05 | 已完成 | `Update` 全量覆盖（`Select("*")` + `Omit("id")`）；新增 `UpdateFields` |
+| T06 | 已完成 | 非业务错误改为 `ServiceErr`（10004） |
+| T07 | 已完成 | 改为 `NewLimiter` / `NewLocker` 实例 API；两包覆盖率 100% |
+| T08 | 已完成 | 访问日志改用 `mw.ClientIP`；新增伪造 XFF 用例 |
+| T09 | 已完成 | 新增 `ResolveWithHops`；覆盖 hops 0/1/2 |
+| T10 | 已完成 | `NewCORS(allowOrigins)`；通配来源关闭凭证；新增 CORS 测试 |
+| T11 | 已完成 | 实体 key 加 `Namespace` 前缀；新增隔离用例 |
+| T12 | 已完成 | 删除运行时 setter；`-race` 通过 |
+| T13 | 已完成 | 条件查询加版本号，写操作 `INCR`；新增写入后可见性用例 |
+| T14 | 已完成 | `LoggingMiddleware` 重命名；清理注释代码；确认 0=无限重试 |
+| T15 | 已完成 | serversuite 94.1%、clientsuite 75.0% |
+| T16 | 已完成 | core 仅 `logx/logger.go`、`serversuite/server.go` 直接依赖 klog |
+| T17 | 已完成 | 拆为 `cachex.go` / `repo.go` / `loader.go` / `query.go` / `ref.go`，抽出 `mgetValues` |
+| T18 | 已完成 | `make lint`（golangci-lint v2.15.0）+ GitHub Actions |
+| T19 | 部分完成 | 已去 `hertz/go.mod` replace、README 改为 tag 引用；本地用 `go.work` 定向，`make tidy` 只同步核心库；打 tag 与远端拉取验证待发布 |
+| T20 | 已完成 | 新增 `queue/kq/README.md`；根 README 补 responsex / BearerToken / ipx / cachex |
+| T21 | 已完成 | 包注释 `cwkit` → `cwgokit` |
+| T22 | 已完成 | 修正 MySQL `wait_timeout` 注释 |
+| T23 | 已完成 | 新增 `InitWithSearchers`，`Init` 保持默认 20 |
+| T24 | 已完成 | 新增 `NewAccessLogWithOptions`，无参版本行为不变 |
+| T25 | 已完成 | `MaxWait` 改为 `time.Duration`；写入成功日志降为 Debug |

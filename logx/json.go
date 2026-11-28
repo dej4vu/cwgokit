@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
-	"unicode/utf8"
 )
 
 const (
@@ -53,7 +52,7 @@ func redactJSONValue(value any) {
 	case map[string]any:
 		for key, item := range typed {
 			name := normalizeLogFieldName(key)
-			if _, ok := sensitiveFieldNames[name]; ok {
+			if isSensitiveFieldName(name) {
 				if name != "code" {
 					typed[key] = "***"
 					continue
@@ -63,7 +62,7 @@ func redactJSONValue(value any) {
 					continue
 				}
 			}
-			if _, ok := maskedMobileFieldNames[name]; ok {
+			if isMaskedMobileFieldName(name) {
 				if mobile, isString := item.(string); isString {
 					typed[key] = maskMobile(mobile)
 					continue
@@ -82,9 +81,5 @@ func truncateJSONLog(payload string, maxSize int) string {
 	if len(payload) <= maxSize {
 		return payload
 	}
-	cut := maxSize
-	for cut > 0 && !utf8.RuneStart(payload[cut]) {
-		cut--
-	}
-	return payload[:cut] + fmt.Sprintf("...(truncated, total %d bytes)", len(payload))
+	return truncateUTF8(payload, maxSize) + fmt.Sprintf("...(truncated, total %d bytes)", len(payload))
 }

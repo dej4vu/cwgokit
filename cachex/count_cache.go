@@ -2,13 +2,14 @@ package cachex
 
 import (
 	"context"
-	"crypto/md5"
+	"crypto/md5" // #nosec G501 -- cache key hashing only, not used for security
 	"fmt"
 	"time"
 
-	"github.com/cloudwego/kitex/pkg/klog"
 	"github.com/redis/go-redis/v9"
 	"golang.org/x/sync/singleflight"
+
+	"github.com/dej4vu/cwgokit/logx"
 )
 
 // CountCache 计数缓存工具类
@@ -67,7 +68,7 @@ func (c *CountCache) GetOrCompute(
 		// 1. 查缓存
 		cachedCount, cacheErr := c.redis.Get(innerCtx, key).Int64()
 		if cacheErr == nil {
-			klog.Debugf("[CountCache] hit: %s, count=%d", key, cachedCount)
+			logx.Debugf("[CountCache] hit: %s, count=%d", key, cachedCount)
 			return cachedCount, nil
 		}
 
@@ -79,10 +80,10 @@ func (c *CountCache) GetOrCompute(
 
 		// 3. 缓存结果（即使 count=0 也缓存，防穿透）
 		if setErr := c.redis.Set(innerCtx, key, count, c.defaultTTL).Err(); setErr != nil {
-			klog.Errorf("[CountCache] set failed: %v", setErr)
+			logx.Errorf("[CountCache] set failed: %v", setErr)
 			// 缓存失败不影响返回结果
 		} else {
-			klog.Debugf("[CountCache] miss -> compute: %s, count=%d", key, count)
+			logx.Debugf("[CountCache] miss -> compute: %s, count=%d", key, count)
 		}
 
 		return count, nil
@@ -143,7 +144,7 @@ func (c *CountCache) buildCountKey(cond QueryCond) string {
 	)
 
 	// MD5 哈希（确保 Key 长度固定）
-	hash := fmt.Sprintf("%x", md5.Sum([]byte(raw)))
+	hash := fmt.Sprintf("%x", md5.Sum([]byte(raw))) // #nosec G401 -- cache key hashing only
 
 	// 返回带前缀的 Key
 	return fmt.Sprintf("%s:%s", c.keyPrefix, hash)
@@ -151,7 +152,7 @@ func (c *CountCache) buildCountKey(cond QueryCond) string {
 
 // Invalidate 清除指定 Key 的缓存
 func (c *CountCache) Invalidate(ctx context.Context, key string) error {
-	klog.Debugf("[CountCache] delete: %s", key)
+	logx.Debugf("[CountCache] delete: %s", key)
 	return c.redis.Del(ctx, key).Err()
 }
 
@@ -161,20 +162,6 @@ func (c *CountCache) InvalidateBatch(ctx context.Context, keys []string) error {
 		return nil
 	}
 
-	klog.Debugf("[CountCache] delete batch: %v (total=%d)", keys, len(keys))
+	logx.Debugf("[CountCache] delete batch: %v (total=%d)", keys, len(keys))
 	return c.redis.Del(ctx, keys...).Err()
-}
-
-// SetTTL 设置缓存过期时间（运行时调整）
-func (c *CountCache) SetTTL(ttl time.Duration) {
-	if ttl > 0 {
-		c.defaultTTL = ttl
-	}
-}
-
-// SetKeyPrefix 设置缓存 Key 前缀（运行时调整）
-func (c *CountCache) SetKeyPrefix(prefix string) {
-	if prefix != "" {
-		c.keyPrefix = prefix
-	}
 }

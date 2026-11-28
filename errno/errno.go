@@ -1,4 +1,4 @@
-// Package errno defines the business error codes shared by cwkit based
+// Package errno defines the business error codes shared by cwgokit based
 // services, plus helpers that carry them over Kitex as BizStatusError values.
 //
 // 业务方自己的错误码无需依赖本包的具体常量：任何以 int32 为底层类型的枚举

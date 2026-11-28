@@ -1828,11 +1828,11 @@ func TestBaseCachedRepository_FindByCondition_CacheHit(t *testing.T) {
 	cond := QueryCond{
 		Where:  "ref_id = ?",
 		Args:   []any{100},
-		Order:  "id ASC",
+		Order:  []string{"id ASC"},
 		Limit:  10,
 		Offset: 0,
 	}
-	cacheKey := repo.buildQueryKey(cond)
+	cacheKey := repo.buildQueryKey(context.Background(), cond)
 	ids := []int64{1, 2, 3}
 	idsData, _ := json.Marshal(ids)
 	mr.Set(cacheKey, string(idsData))
@@ -1878,7 +1878,7 @@ func TestBaseCachedRepository_FindByCondition_CacheMiss(t *testing.T) {
 	cond := QueryCond{
 		Where:  "ref_id = ?",
 		Args:   []any{100},
-		Order:  "id ASC",
+		Order:  []string{"id ASC"},
 		Limit:  10,
 		Offset: 0,
 	}
@@ -1889,7 +1889,7 @@ func TestBaseCachedRepository_FindByCondition_CacheMiss(t *testing.T) {
 	assert.Len(t, results, 3)
 
 	// 验证查询缓存已设置
-	cacheKey := repo.buildQueryKey(cond)
+	cacheKey := repo.buildQueryKey(context.Background(), cond)
 	assert.True(t, cacheExists(mr, cacheKey))
 
 	// 验证实体缓存已设置
@@ -1923,7 +1923,7 @@ func TestBaseCachedRepository_FindByCondition_EmptyResult(t *testing.T) {
 	assert.Empty(t, results)
 
 	// 验证空结果也被缓存（防穿透）
-	cacheKey := repo.buildQueryKey(cond)
+	cacheKey := repo.buildQueryKey(context.Background(), cond)
 	assert.True(t, cacheExists(mr, cacheKey))
 
 	// 再次查询应该命中缓存
@@ -2027,7 +2027,7 @@ func TestBaseCachedRepository_FindByCondition_WithOrder(t *testing.T) {
 	cond := QueryCond{
 		Where: "ref_id = ?",
 		Args:  []any{100},
-		Order: "name DESC",
+		Order: []string{"name DESC"},
 		Limit: 10,
 	}
 
@@ -2068,7 +2068,7 @@ func TestBaseCachedRepository_FindByCondition_WithOffset(t *testing.T) {
 	cond := QueryCond{
 		Where:  "ref_id = ?",
 		Args:   []any{100},
-		Order:  "id ASC",
+		Order:  []string{"id ASC"},
 		Limit:  2,
 		Offset: 2,
 	}
@@ -2112,7 +2112,7 @@ func TestBaseCachedRepository_FindByCondition_CombinedConditions(t *testing.T) {
 	cond := QueryCond{
 		Where:  "ref_id = ? AND name LIKE ?",
 		Args:   []any{100, "a%"},
-		Order:  "id DESC",
+		Order:  []string{"id DESC"},
 		Limit:  1,
 		Offset: 1,
 	}
@@ -2187,7 +2187,7 @@ func TestBaseCachedRepository_FindByCondition_PartialEntityCache(t *testing.T) {
 	cond := QueryCond{
 		Where: "ref_id = ?",
 		Args:  []any{100},
-		Order: "id ASC",
+		Order: []string{"id ASC"},
 		Limit: 10,
 	}
 
@@ -2215,7 +2215,7 @@ func TestBaseCachedRepository_buildQueryKey(t *testing.T) {
 			cond: QueryCond{
 				Where:  "ref_id = ?",
 				Args:   []any{100},
-				Order:  "id ASC",
+				Order:  []string{"id ASC"},
 				Limit:  10,
 				Offset: 0,
 			},
@@ -2225,7 +2225,7 @@ func TestBaseCachedRepository_buildQueryKey(t *testing.T) {
 			cond: QueryCond{
 				Where:  "ref_id = ?",
 				Args:   []any{200}, // 不同参数
-				Order:  "id ASC",
+				Order:  []string{"id ASC"},
 				Limit:  10,
 				Offset: 0,
 			},
@@ -2239,11 +2239,11 @@ func TestBaseCachedRepository_buildQueryKey(t *testing.T) {
 	keys := make([]string, len(tests))
 	for i, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			key := repo.buildQueryKey(tt.cond)
+			key := repo.buildQueryKey(context.Background(), tt.cond)
 			// 验证 key 格式
-			// "query:" (6个字符) + MD5 hash (32个十六进制字符) = 38
-			assert.True(t, strings.HasPrefix(key, "query:"))
-			assert.Len(t, key, 38) // "query:" + 32位 MD5 hash
+			// "query:" + 版本号 + ":" + MD5 hash
+			assert.True(t, strings.HasPrefix(key, "query:0:"))
+			assert.Len(t, key, len("query:0:")+32)
 			keys[i] = key
 		})
 	}
@@ -2257,9 +2257,9 @@ func TestBaseCachedRepository_buildQueryKey_Namespace(t *testing.T) {
 		config: CacheConfig{Namespace: "file:file:v1"},
 	}
 
-	key := repo.buildQueryKey(QueryCond{Where: "upload_id = ?", Args: []any{"u1"}})
-	assert.True(t, strings.HasPrefix(key, "file:file:v1:query:"))
-	assert.Len(t, key, len("file:file:v1:query:")+32)
+	key := repo.buildQueryKey(context.Background(), QueryCond{Where: "upload_id = ?", Args: []any{"u1"}})
+	assert.True(t, strings.HasPrefix(key, "file:file:v1:query:0:"))
+	assert.Len(t, key, len("file:file:v1:query:0:")+32)
 }
 
 // =====================================================
@@ -2290,7 +2290,7 @@ func TestBaseCachedRepository_FindOneByCondition_Success(t *testing.T) {
 	cond := QueryCond{
 		Where: "ref_id = ?",
 		Args:  []any{100},
-		Order: "id ASC",
+		Order: []string{"id ASC"},
 	}
 
 	ctx := context.Background()
@@ -2389,7 +2389,7 @@ func TestBaseCachedRepository_FindOneByCondition_WithOrder(t *testing.T) {
 	cond := QueryCond{
 		Where: "ref_id = ?",
 		Args:  []any{100},
-		Order: "name DESC",
+		Order: []string{"name DESC"},
 	}
 
 	ctx := context.Background()
@@ -2425,7 +2425,7 @@ func TestBaseCachedRepository_FindOneByCondition_WithOffset(t *testing.T) {
 	cond := QueryCond{
 		Where:  "ref_id = ?",
 		Args:   []any{100},
-		Order:  "id ASC",
+		Order:  []string{"id ASC"},
 		Offset: 1,
 	}
 
@@ -2469,7 +2469,7 @@ func TestBaseCachedRepository_FindOneByCondition_CacheHit(t *testing.T) {
 		Args:  []any{100},
 		Limit: 1,
 	}
-	cacheKey := repo.buildQueryKey(condWithLimit)
+	cacheKey := repo.buildQueryKey(context.Background(), condWithLimit)
 	ids := []int64{1}
 	idsData, _ := json.Marshal(ids)
 	mr.Set(cacheKey, string(idsData))
@@ -2483,4 +2483,152 @@ func TestBaseCachedRepository_FindOneByCondition_CacheHit(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotNil(t, result)
 	assert.Equal(t, "test1", result.Name)
+}
+
+func TestFindByCondition_RejectsUnsafeOrder(t *testing.T) {
+	mr := setupTestRedis(t)
+	client := setupTestRedisClient(t, mr)
+	db := setupTestDB(t)
+
+	require.NoError(t, db.Create(&TestEntity{ID: 1, Name: "safe", RefID: 100}).Error)
+
+	repo := NewBaseCachedRepository(db, client, keyFunc, getID, CacheConfig{})
+	ctx := context.Background()
+
+	for _, order := range [][]string{
+		{"id; DROP TABLE test_entities--"},
+		{"id", "name DESC, (SELECT 1)"},
+		{"id", "name SIDEWAYS"},
+	} {
+		_, err := repo.FindByCondition(ctx, QueryCond{Order: order})
+		require.Error(t, err, "order %v should be rejected", order)
+	}
+
+	// 表必须完好，数据仍在。
+	var count int64
+	require.NoError(t, db.Model(&TestEntity{}).Count(&count).Error)
+	assert.Equal(t, int64(1), count)
+
+	// 合法多字段排序不受影响。
+	results, err := repo.FindByCondition(ctx, QueryCond{Order: []string{"name DESC", "id ASC"}})
+	require.NoError(t, err)
+	assert.Len(t, results, 1)
+}
+
+func TestBaseCachedRepository_UpdateOverwritesZeroValues(t *testing.T) {
+	mr := setupTestRedis(t)
+	client := setupTestRedisClient(t, mr)
+	db := setupTestDB(t)
+
+	require.NoError(t, db.Create(&TestEntity{ID: 1, Name: "original", RefID: 100}).Error)
+	data, _ := json.Marshal(&TestEntity{ID: 1, Name: "original", RefID: 100})
+	mr.Set(keyFunc(1), string(data))
+
+	repo := NewBaseCachedRepository(db, client, keyFunc, getID, CacheConfig{})
+	ctx := context.Background()
+
+	// 故意不设置实体主键，验证 id 参数决定更新目标；Name 与 RefID 的零值必须落库。
+	require.NoError(t, repo.Update(ctx, 1, &TestEntity{Name: "", RefID: 0}))
+
+	var stored TestEntity
+	require.NoError(t, db.First(&stored, 1).Error)
+	assert.Equal(t, int64(1), stored.ID)
+	assert.Empty(t, stored.Name)
+	assert.Zero(t, stored.RefID)
+	assert.False(t, cacheExists(mr, keyFunc(1)))
+
+	// UpdateFields 局部更新，且同样失效实体缓存。
+	require.NoError(t, repo.UpdateFields(ctx, 1, map[string]any{"name": "partial"}))
+	require.NoError(t, db.First(&stored, 1).Error)
+	assert.Equal(t, "partial", stored.Name)
+	assert.Zero(t, stored.RefID)
+
+	require.Error(t, repo.UpdateFields(ctx, 1, nil))
+}
+
+func TestCreateInvalidatesEntityCache(t *testing.T) {
+	mr := setupTestRedis(t)
+	client := setupTestRedisClient(t, mr)
+	db := setupTestDB(t)
+	ctx := context.Background()
+
+	repo := NewBaseCachedRepository(db, client, keyFunc, getID, CacheConfig{})
+
+	// 先查一次不存在的记录，缓存会写入哨兵值。
+	_, err := repo.FindByID(ctx, 1)
+	require.ErrorIs(t, err, gorm.ErrRecordNotFound)
+	require.True(t, cacheExists(mr, keyFunc(1)))
+
+	require.NoError(t, repo.Create(ctx, &TestEntity{ID: 1, Name: "created", RefID: 100}))
+
+	got, err := repo.FindByID(ctx, 1)
+	require.NoError(t, err)
+	assert.Equal(t, "created", got.Name)
+
+	// 关联仓库同样必须清掉哨兵。
+	refRepo := NewRefCachedRepository(db, client, "ref_id", keyFunc, getID, getRefID, CacheConfig{})
+	_, err = refRepo.FindByID(ctx, 2)
+	require.ErrorIs(t, err, gorm.ErrRecordNotFound)
+
+	require.NoError(t, refRepo.Create(ctx, &TestEntity{ID: 2, Name: "ref-created", RefID: 100}))
+
+	got, err = refRepo.FindByID(ctx, 2)
+	require.NoError(t, err)
+	assert.Equal(t, "ref-created", got.Name)
+}
+
+func TestEntityCacheKeyIncludesNamespace(t *testing.T) {
+	mr := setupTestRedis(t)
+	client := setupTestRedisClient(t, mr)
+	db := setupTestDB(t)
+
+	require.NoError(t, db.Create(&TestEntity{ID: 1, Name: "from-db", RefID: 100}).Error)
+	stale, _ := json.Marshal(&TestEntity{ID: 1, Name: "stale-a", RefID: 100})
+	mr.Set("ns-a:"+keyFunc(1), string(stale))
+
+	repoA := NewBaseCachedRepository(db, client, keyFunc, getID, CacheConfig{Namespace: "ns-a"})
+	repoB := NewBaseCachedRepository(db, client, keyFunc, getID, CacheConfig{Namespace: "ns-b"})
+	ctx := context.Background()
+
+	fromA, err := repoA.FindByID(ctx, 1)
+	require.NoError(t, err)
+	assert.Equal(t, "stale-a", fromA.Name)
+
+	fromB, err := repoB.FindByID(ctx, 1)
+	require.NoError(t, err)
+	assert.Equal(t, "from-db", fromB.Name)
+
+	assert.True(t, cacheExists(mr, "ns-a:"+keyFunc(1)))
+	assert.True(t, cacheExists(mr, "ns-b:"+keyFunc(1)))
+}
+
+func TestFindByCondition_InvalidatedByWrites(t *testing.T) {
+	mr := setupTestRedis(t)
+	client := setupTestRedisClient(t, mr)
+	db := setupTestDB(t)
+
+	repo := NewBaseCachedRepository(db, client, keyFunc, getID, CacheConfig{Namespace: "t13"})
+	ctx := context.Background()
+	cond := QueryCond{Where: "ref_id = ?", Args: []any{100}}
+
+	first, err := repo.FindByCondition(ctx, cond)
+	require.NoError(t, err)
+	assert.Empty(t, first)
+
+	require.NoError(t, repo.Create(ctx, &TestEntity{Name: "new", RefID: 100}))
+
+	second, err := repo.FindByCondition(ctx, cond)
+	require.NoError(t, err)
+	require.Len(t, second, 1)
+	assert.Equal(t, "new", second[0].Name)
+
+	require.NoError(t, repo.Update(ctx, second[0].ID, &TestEntity{Name: "changed", RefID: 200}))
+	third, err := repo.FindByCondition(ctx, cond)
+	require.NoError(t, err)
+	assert.Empty(t, third)
+
+	require.NoError(t, repo.Delete(ctx, second[0].ID))
+	fourth, err := repo.FindByCondition(ctx, QueryCond{Where: "ref_id = ?", Args: []any{200}})
+	require.NoError(t, err)
+	assert.Empty(t, fourth)
 }

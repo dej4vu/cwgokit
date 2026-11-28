@@ -7,8 +7,9 @@ import (
 	"time"
 
 	"github.com/bytedance/sonic"
-	"github.com/cloudwego/kitex/pkg/klog"
 	"github.com/segmentio/kafka-go"
+
+	"github.com/dej4vu/cwgokit/logx"
 )
 
 // DLQ 头部约定:错误元数据写入消息 headers,便于不反序列化信封即可初筛。
@@ -182,7 +183,7 @@ func (d *dlqWriter) Publish(ctx context.Context, env *DlqMessage) error {
 		if lastErr = d.writer.WriteMessages(ctx, kmsg); lastErr == nil {
 			return nil
 		}
-		klog.Errorf("[kq] dlq publish failed, topic: %s, attempt: %d/%d, src topic: %s, offset: %d, error: %v",
+		logx.Errorf("[kq] dlq publish failed, topic: %s, attempt: %d/%d, src topic: %s, offset: %d, error: %v",
 			d.writer.Topic, attempt+1, dlqMaxPublishRetries+1, env.Topic, env.Offset, lastErr)
 	}
 	return fmt.Errorf("dlq publish exhausted after %d attempts: %w", dlqMaxPublishRetries+1, lastErr)

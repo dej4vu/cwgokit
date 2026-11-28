@@ -17,8 +17,8 @@ package serversuite
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
-	"os"
 	"strings"
 	"time"
 
@@ -30,7 +30,6 @@ import (
 	"github.com/cloudwego/kitex/pkg/utils/kitexutil"
 	"github.com/cloudwego/kitex/server"
 
-	// "github.com/hertz-contrib/obs-opentelemetry/provider"
 	"github.com/kitex-contrib/config-etcd/etcd"
 	"github.com/kitex-contrib/registry-etcd/retry"
 
@@ -44,60 +43,57 @@ import (
 type CommonServerSuite struct {
 	CurrentServiceName string
 	RegistryAddr       string
+	// ConfigCenterNodes 为配置中心 etcd 节点；为空时不启用配置中心。
+	ConfigCenterNodes []string
 }
 
-func (s CommonServerSuite) Options() []server.Option {
+func (s CommonServerSuite) Options() ([]server.Option, error) {
 	opts := []server.Option{
 		server.WithMetaHandler(transmeta.ServerHTTP2Handler),
 	}
 
 	retryConf := retry.NewRetryConfig(
-		retry.WithMaxAttemptTimes(0), // 无限次尝试
+		retry.WithMaxAttemptTimes(0), // 0 表示无限次尝试
 		retry.WithObserveDelay(30*time.Second),
 		retry.WithRetryDelay(10*time.Second),
 	)
 
 	r, err := registryEtcd.NewEtcdRegistryWithRetry(strings.Split(s.RegistryAddr, ","), retryConf)
 	if err != nil {
-		klog.Fatal(err)
+		return nil, fmt.Errorf("create etcd registry: %w", err)
 	}
 
 	opts = append(opts, server.WithRegistry(r))
 
-	if os.Getenv("CONFIG_CENTER_ENABLED") == "true" {
-		etcdNodes := os.Getenv("CONFIG_CENTER_NODES")
-		if etcdNodes != "" {
-			etcdClient, err := etcd.NewClient(etcd.Options{})
-			if err != nil {
-				klog.Error(err)
-			} else {
-				opts = append(opts, server.WithSuite(etcdServer.NewSuite(s.CurrentServiceName, etcdClient)))
-			}
+	if len(s.ConfigCenterNodes) > 0 {
+		etcdClient, err := etcd.NewClient(etcd.Options{Node: s.ConfigCenterNodes})
+		if err != nil {
+			return nil, fmt.Errorf("create config center client: %w", err)
 		}
+		opts = append(opts, server.WithSuite(etcdServer.NewSuite(s.CurrentServiceName, etcdClient)))
 	}
 
 	opts = append(opts,
 		server.WithCompatibleMiddlewareForUnary(),
-		server.WithMiddleware(LogginMiddleware),
+		server.WithMiddleware(LoggingMiddleware),
+		//nolint:staticcheck // streamx 会改变 stream API；当前镜像仍使用兼容模式
 		server.WithRecvMiddleware(logStreamRecvMiddleware),
+		//nolint:staticcheck // streamx 会改变 stream API；当前镜像仍使用兼容模式
 		server.WithSendMiddleware(logStreamSendMiddleware),
 	)
-
-	// _ = provider.NewOpenTelemetryProvider(provider.WithSdkTracerProvider(mtl.TracerProvider), provider.WithEnableMetrics(false))
 
 	opts = append(opts,
 		server.WithServerBasicInfo(&rpcinfo.EndpointBasicInfo{
 			ServiceName: s.CurrentServiceName,
 		}),
 		server.WithSuite(tracing.NewServerSuite()),
-		// server.WithTracer(prometheus.NewServerTracer("", "", prometheus.WithDisableServer(true), prometheus.WithRegistry(mtl.Registry))),
 	)
 
-	return opts
+	return opts, nil
 }
 
-// LogginMiddleware logs unary request/response payloads and streaming lifecycle.
-func LogginMiddleware(next endpoint.Endpoint) endpoint.Endpoint {
+// LoggingMiddleware logs unary request/response payloads and streaming lifecycle.
+func LoggingMiddleware(next endpoint.Endpoint) endpoint.Endpoint {
 	return func(ctx context.Context, req, resp any) (err error) {
 		method := rpcMethodName(ctx)
 		startTime := time.Now()

@@ -9,7 +9,6 @@ import (
 	"net"
 	"os"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -187,12 +186,9 @@ func TestQueueBasic(t *testing.T) {
 	}
 
 	var receivedCount int64
-	var mu sync.Mutex
 
 	h := handler.HandlerFunc(func(ctx context.Context, msg message.Message) error {
 		atomic.AddInt64(&receivedCount, 1)
-		mu.Lock()
-		mu.Unlock()
 		t.Logf("Received message: %s", string(msg.Value()))
 		return nil
 	})

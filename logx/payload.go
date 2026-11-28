@@ -3,6 +3,7 @@ package logx
 import (
 	"fmt"
 	"strings"
+	"unicode/utf8"
 
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
@@ -83,42 +84,82 @@ func redactSensitiveFields(message proto.Message) proto.Message {
 }
 
 func redactProtoFields(message protoreflect.Message) {
-	var toMask []protoreflect.FieldDescriptor
 	message.Range(func(field protoreflect.FieldDescriptor, value protoreflect.Value) bool {
 		switch {
 		case field.IsMap():
-			if field.MapValue().Kind() == protoreflect.MessageKind {
+			switch field.MapValue().Kind() {
+			case protoreflect.MessageKind:
 				value.Map().Range(func(_ protoreflect.MapKey, item protoreflect.Value) bool {
 					redactProtoFields(item.Message())
 					return true
 				})
+			case protoreflect.StringKind:
+				if _, ok := maskedValueForField(field, ""); ok {
+					value.Map().Range(func(key protoreflect.MapKey, item protoreflect.Value) bool {
+						masked, _ := maskedValueForField(field, item.String())
+						value.Map().Set(key, protoreflect.ValueOfString(masked))
+						return true
+					})
+				}
 			}
 		case field.IsList():
-			if field.Kind() == protoreflect.MessageKind {
+			switch field.Kind() {
+			case protoreflect.MessageKind:
 				list := value.List()
 				for i := 0; i < list.Len(); i++ {
 					redactProtoFields(list.Get(i).Message())
+				}
+			case protoreflect.StringKind:
+				if _, ok := maskedValueForField(field, ""); ok {
+					list := value.List()
+					for i := 0; i < list.Len(); i++ {
+						masked, _ := maskedValueForField(field, list.Get(i).String())
+						list.Set(i, protoreflect.ValueOfString(masked))
+					}
 				}
 			}
 		case field.Kind() == protoreflect.MessageKind:
 			redactProtoFields(value.Message())
 		case field.Kind() == protoreflect.StringKind:
-			name := normalizeFieldName(field.Name())
-			if _, ok := sensitiveFieldNames[name]; ok {
-				toMask = append(toMask, field)
-			} else if _, ok := maskedMobileFieldNames[name]; ok {
-				toMask = append(toMask, field)
+			if masked, ok := maskedValueForField(field, value.String()); ok {
+				message.Set(field, protoreflect.ValueOfString(masked))
 			}
 		}
 		return true
 	})
-	for _, field := range toMask {
-		masked := "***"
-		if _, ok := maskedMobileFieldNames[normalizeFieldName(field.Name())]; ok {
-			masked = maskMobile(message.Get(field).String())
-		}
-		message.Set(field, protoreflect.ValueOfString(masked))
+}
+
+func maskedValueForField(field protoreflect.FieldDescriptor, value string) (string, bool) {
+	name := normalizeFieldName(field.Name())
+	if isSensitiveFieldName(name) {
+		return "***", true
 	}
+	if isMaskedMobileFieldName(name) {
+		return maskMobile(value), true
+	}
+	return "", false
+}
+
+func isSensitiveFieldName(name string) bool {
+	if _, ok := sensitiveFieldNames[name]; ok {
+		return true
+	}
+	if strings.HasSuffix(name, "s") {
+		_, ok := sensitiveFieldNames[strings.TrimSuffix(name, "s")]
+		return ok
+	}
+	return false
+}
+
+func isMaskedMobileFieldName(name string) bool {
+	if _, ok := maskedMobileFieldNames[name]; ok {
+		return true
+	}
+	if strings.HasSuffix(name, "s") {
+		_, ok := maskedMobileFieldNames[strings.TrimSuffix(name, "s")]
+		return ok
+	}
+	return false
 }
 
 func maskMobile(mobile string) string {
@@ -132,6 +173,21 @@ func truncateRPCPayload(payload string) string {
 	if len(payload) <= maxRPCLogPayloadSize {
 		return payload
 	}
-	return payload[:maxRPCLogPayloadSize] +
+	return truncateUTF8(payload, maxRPCLogPayloadSize) +
 		fmt.Sprintf("...(truncated, total %d bytes)", len(payload))
+}
+
+// truncateUTF8 在不超过 maxSize 字节的前提下截断，且保证不切断 UTF-8 字符。
+func truncateUTF8(value string, maxSize int) string {
+	if maxSize < 0 {
+		maxSize = 0
+	}
+	if len(value) <= maxSize {
+		return value
+	}
+	cut := maxSize
+	for cut > 0 && !utf8.RuneStart(value[cut]) {
+		cut--
+	}
+	return value[:cut]
 }

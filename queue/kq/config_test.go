@@ -16,8 +16,8 @@ func TestEnsureConfig_Defaults(t *testing.T) {
 	if cfg.MaxBytes != 10485760 {
 		t.Errorf("MaxBytes = %d, want 10485760", cfg.MaxBytes)
 	}
-	if cfg.MaxWait != 1 {
-		t.Errorf("MaxWait = %d, want 1", cfg.MaxWait)
+	if cfg.MaxWait != time.Second {
+		t.Errorf("MaxWait = %v, want 1s", cfg.MaxWait)
 	}
 	if cfg.QueueCapacity != 100 {
 		t.Errorf("QueueCapacity = %d, want 100", cfg.QueueCapacity)
@@ -29,11 +29,11 @@ func TestEnsureConfig_Defaults(t *testing.T) {
 
 func TestEnsureConfig_PreservesSetValues(t *testing.T) {
 	cfg := ConsumerConfig{
-		MinBytes: 100, MaxBytes: 200, MaxWait: 5, QueueCapacity: 50,
+		MinBytes: 100, MaxBytes: 200, MaxWait: 5 * time.Second, QueueCapacity: 50,
 		RetryBackoff: time.Second,
 	}
 	ensureConfig(&cfg)
-	if cfg.MinBytes != 100 || cfg.MaxBytes != 200 || cfg.MaxWait != 5 || cfg.QueueCapacity != 50 {
+	if cfg.MinBytes != 100 || cfg.MaxBytes != 200 || cfg.MaxWait != 5*time.Second || cfg.QueueCapacity != 50 {
 		t.Errorf("ensureConfig overwrote set values: %+v", cfg)
 	}
 	if cfg.RetryBackoff != time.Second {
@@ -49,7 +49,7 @@ func TestToReaderConfig_LastOffset(t *testing.T) {
 		Offset:            OffsetLast,
 		MinBytes:          10,
 		MaxBytes:          20,
-		MaxWait:           2,
+		MaxWait:           2 * time.Second,
 		QueueCapacity:     100,
 		SessionTimeout:    30 * time.Second,
 		HeartbeatInterval: 3 * time.Second,

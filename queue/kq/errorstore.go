@@ -7,7 +7,7 @@ import (
 	"github.com/dej4vu/cwgokit/queue/kq/handler"
 	"github.com/dej4vu/cwgokit/queue/kq/message"
 
-	"github.com/cloudwego/kitex/pkg/klog"
+	"github.com/dej4vu/cwgokit/logx"
 )
 
 // ErrorStore 错误持久化接口，由业务方实现存储逻辑
@@ -40,7 +40,7 @@ func PersistErrorHandler(store ErrorStore) handler.ErrorHandler {
 			Timestamp: time.Now(),
 		}
 		if saveErr := store.Save(ctx, record); saveErr != nil {
-			klog.CtxErrorf(ctx, "[kq] failed to save error record: topic=%s, partition=%d, offset=%d, error=%v",
+			logx.CtxErrorf(ctx, "[kq] failed to save error record: topic=%s, partition=%d, offset=%d, error=%v",
 				record.Topic, record.Partition, record.Offset, saveErr)
 		}
 	}

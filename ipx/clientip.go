@@ -11,14 +11,19 @@ import (
 	"strings"
 )
 
-// edgeAppendedHops 是 nginx 在 X-Forwarded-For 末尾追加的跳数。
-// 若网关前再插入一层代理，需要同步调整这个值。
-const edgeAppendedHops = 1
+// defaultTrustedProxyHops 是默认拓扑中网关前可信代理追加的跳数。
+const defaultTrustedProxyHops = 1
 
 // Resolve 返回单个可落库的客户端 IP（IPv4 点分或 IPv6 规范形式）。
 // 解析顺序：X-Forwarded-For → X-Real-IP → 直连地址；均不可用时返回空串。
 func Resolve(forwardedFor, realIP, remoteAddr string) string {
-	if ip := fromForwardedFor(forwardedFor); ip != "" {
+	return ResolveWithHops(forwardedFor, realIP, remoteAddr, defaultTrustedProxyHops)
+}
+
+// ResolveWithHops 与 Resolve 相同，但允许调用方按实际拓扑指定可信代理跳数。
+// trustedProxyHops 是 X-Forwarded-For 末尾由可信代理追加的项数；0 表示取最后一项。
+func ResolveWithHops(forwardedFor, realIP, remoteAddr string, trustedProxyHops int) string {
+	if ip := fromForwardedFor(forwardedFor, trustedProxyHops); ip != "" {
 		return ip
 	}
 	if ip := Normalize(realIP); ip != "" {
@@ -46,7 +51,7 @@ func Normalize(value string) string {
 	return ""
 }
 
-func fromForwardedFor(value string) string {
+func fromForwardedFor(value string, trustedProxyHops int) string {
 	entries := make([]string, 0, 4)
 	for _, part := range strings.Split(value, ",") {
 		if ip := Normalize(part); ip != "" {
@@ -56,7 +61,10 @@ func fromForwardedFor(value string) string {
 	if len(entries) == 0 {
 		return ""
 	}
-	index := len(entries) - 1 - edgeAppendedHops
+	if trustedProxyHops < 0 {
+		trustedProxyHops = 0
+	}
+	index := len(entries) - 1 - trustedProxyHops
 	if index < 0 {
 		index = 0
 	}

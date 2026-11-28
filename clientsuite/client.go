@@ -1,11 +1,11 @@
 package clientsuite
 
 import (
+	"fmt"
 	"strings"
 	"time"
 
 	"github.com/cloudwego/kitex/client"
-	"github.com/cloudwego/kitex/pkg/klog"
 	"github.com/cloudwego/kitex/pkg/rpcinfo"
 	"github.com/cloudwego/kitex/pkg/transmeta"
 	"github.com/cloudwego/kitex/transport"
@@ -18,10 +18,10 @@ type CommonGrpcClientSuite struct {
 	RegistryAddr       string
 }
 
-func (s CommonGrpcClientSuite) Options() []client.Option {
+func (s CommonGrpcClientSuite) Options() ([]client.Option, error) {
 	resolver, err := registryEtcd.NewEtcdResolver(strings.Split(s.RegistryAddr, ","))
 	if err != nil {
-		klog.Fatal(err)
+		return nil, fmt.Errorf("create etcd resolver: %w", err)
 	}
 
 	return []client.Option{
@@ -34,5 +34,5 @@ func (s CommonGrpcClientSuite) Options() []client.Option {
 			ServiceName: s.CurrentServiceName,
 		}),
 		client.WithSuite(tracing.NewClientSuite()),
-	}
+	}, nil
 }

@@ -74,3 +74,47 @@ func TestNewRequestID(t *testing.T) {
 		}
 	}
 }
+
+func TestAccessLogUsesTrustedProxyHop(t *testing.T) {
+	var logs bytes.Buffer
+	hlog.SetOutput(&logs)
+	defer hlog.SetOutput(os.Stdout)
+
+	h := server.New()
+	h.Use(NewAccessLog()...)
+	h.GET("/ip", func(_ context.Context, c *app.RequestContext) {
+		c.String(200, "ok")
+	})
+
+	ut.PerformRequest(h.Engine, "GET", "/ip", nil,
+		ut.Header{Key: "X-Forwarded-For", Value: "9.9.9.9, 203.0.113.9, 47.123.117.94"},
+	)
+
+	if got := logs.String(); !strings.Contains(got, "ip=203.0.113.9 ") {
+		t.Fatalf("access log should use the trusted-proxy hop, got: %s", got)
+	}
+}
+
+func TestAccessLogWithOptions(t *testing.T) {
+	var logs bytes.Buffer
+	hlog.SetOutput(&logs)
+	defer hlog.SetOutput(os.Stdout)
+
+	h := server.New()
+	h.Use(NewAccessLogWithOptions([]string{"X-Tenant"})...)
+	h.GET("/tenant", func(_ context.Context, c *app.RequestContext) {
+		c.String(200, "ok")
+	})
+
+	ut.PerformRequest(h.Engine, "GET", "/tenant", nil,
+		ut.Header{Key: "X-Tenant", Value: "acme"},
+	)
+
+	got := logs.String()
+	if !strings.Contains(got, "X-Tenant=acme") {
+		t.Fatalf("access log missing configured header: %s", got)
+	}
+	if strings.Contains(got, "platform=") {
+		t.Fatalf("access log should not contain default headers when overridden: %s", got)
+	}
+}

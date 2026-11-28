@@ -16,8 +16,8 @@ import (
 // DefaultDBPath 是网关镜像内置的 IPv4 离线库路径（相对进程工作目录）。
 const DefaultDBPath = "ip2region_v4.xdb"
 
-// searchers 是离线库的查询器数量；查询无锁竞争，按 20 个足够覆盖网关并发。
-const searchers = 20
+// defaultSearchers 是离线库的默认查询器数量；查询无锁竞争，20 个足够覆盖网关并发。
+const defaultSearchers = 20
 
 var (
 	mu      sync.RWMutex
@@ -26,8 +26,16 @@ var (
 
 // Init 加载离线库；dbPath 为空时使用 DefaultDBPath。
 func Init(dbPath string) error {
+	return InitWithSearchers(dbPath, defaultSearchers)
+}
+
+// InitWithSearchers 加载离线库并指定查询器数量；searchers <= 0 时使用默认值。
+func InitWithSearchers(dbPath string, searchers int) error {
 	if dbPath == "" {
 		dbPath = DefaultDBPath
+	}
+	if searchers <= 0 {
+		searchers = defaultSearchers
 	}
 	cfg, err := service.NewV4Config(service.VIndexCache, dbPath, searchers)
 	if err != nil {
