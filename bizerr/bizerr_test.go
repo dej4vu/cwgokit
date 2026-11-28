@@ -16,6 +16,9 @@ func (c projectCode) BizStatusCode() int32        { return int32(c) }
 func (c projectCode) BizMessage() string          { return "project message" }
 func (c projectCode) BizExtra() map[string]string { return map[string]string{"k": "v"} }
 
+// plainCode 只满足 ~int32，没有提供默认文案。
+type plainCode int32
+
 func TestCodeMetadata(t *testing.T) {
 	if got := RecordNotFound.BizStatusCode(); got != 10007 {
 		t.Fatalf("RecordNotFound.BizStatusCode() = %d, want 10007", got)
@@ -57,6 +60,33 @@ func TestNew(t *testing.T) {
 	}
 }
 
+// TestNewDefaultMessage 锁定空 message 时按码值接口取默认文案的行为。
+func TestNewDefaultMessage(t *testing.T) {
+	tests := []struct {
+		name string
+		err  error
+		want string
+	}{
+		{name: "builtin code", err: New(Params), want: Params.Message()},
+		{name: "builtin code empty message", err: New(Params, ""), want: Params.Message()},
+		{name: "project code", err: New(projectCode(30001)), want: "project message"},
+		{name: "project code empty message", err: New(projectCode(30001), ""), want: "project message"},
+		{name: "custom message wins", err: New(projectCode(30001), "custom"), want: "custom"},
+		{name: "no message provider", err: New(plainCode(30003)), want: "Code(30003)"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, msg, ok := From(tt.err)
+			if !ok {
+				t.Fatalf("From(%v) = false", tt.err)
+			}
+			if msg != tt.want {
+				t.Fatalf("message = %q, want %q", msg, tt.want)
+			}
+		})
+	}
+}
+
 // TestKitexInterfaces 锁定文档中关于 Kitex 接口实现的结论。
 func TestKitexInterfaces(t *testing.T) {
 	var code any = Params
@@ -92,6 +122,15 @@ func TestNewWithExtra(t *testing.T) {
 	}
 	if bizErr.BizExtra()["retry_after_seconds"] != "3" {
 		t.Fatalf("extra = %v", bizErr.BizExtra())
+	}
+
+	err = NewWithExtra(projectCode(30001), map[string]string{"k": "v"})
+	bizErr, ok = kerrors.FromBizStatusError(err)
+	if !ok {
+		t.Fatalf("FromBizStatusError(%v) = false", err)
+	}
+	if bizErr.BizMessage() != "project message" {
+		t.Fatalf("message = %q", bizErr.BizMessage())
 	}
 }
 

@@ -104,7 +104,10 @@ return nil, bizerr.New(bizerr.Params)
 // 通用码：自定义文案
 return nil, bizerr.New(bizerr.Params, "手机号格式不正确")
 
-// 业务枚举（来自项目自己的 IDL）：按 int32 传值，无需依赖本包的常量
+// 业务枚举（来自项目自己的 IDL）：不传 message 时取枚举自己的 BizMessage()
+return nil, bizerr.New(pb.ErrCode_UserTokenInvalid)
+
+// 业务枚举：自定义文案
 return nil, bizerr.New(pb.ErrCode_UserTokenInvalid, "登录状态无效")
 
 // 需要携带结构化信息
@@ -161,16 +164,20 @@ return nil, err
 1. **`errors.Is` 不能用来比较 `New` 的返回值。** `New` 返回的是
    `*GRPCBizStatusError`，与 `Code` 不相等；应统一使用 `bizerr.Is`。
    `errors.Is` 只对裸 `Code`（含 `Code` 的 `%w` 包装）成立。
-2. **不要用 `New(bizerr.Success)` 表示成功。** 它会构造一个 code=0 的真实错误，
+2. **业务枚举省略 message 时需要实现 `BizMessage()`。** `New` 先对原始码值做
+   `interface{ BizMessage() string }` 断言；未实现时才回退本包文案，未知码会
+   得到 `Code(<n>)`。RPC 侧 `errno.Err` 的 `BizMessage()` 返回枚举名；需要
+   用户可读的默认文案时，应在该枚举的实现里补上映射。
+3. **不要用 `New(bizerr.Success)` 表示成功。** 它会构造一个 code=0 的真实错误，
    下游 `From` 返回 `ok=true`，但调用链已经把它当失败处理。
-3. **包装必须用 `%w`。** `fmt.Errorf("dao: %v", err)` 会切断错误链，
+4. **包装必须用 `%w`。** `fmt.Errorf("dao: %v", err)` 会切断错误链，
    `Is` 与 `From` 都会失败。
-4. **`Code` 没有 extra。** 需要 extra 就必须走 `NewWithExtra`。
-5. **extra 目前不过网关。** `responsex` 只透传 code 与 message，网关要回传
+5. **`Code` 没有 extra。** 需要 extra 就必须走 `NewWithExtra`。
+6. **extra 目前不过网关。** `responsex` 只透传 code 与 message，网关要回传
    extra 需要扩展信封。
-6. **gRPC 状态默认是 `Internal`。** 想在 gRPC 层区分 `InvalidArgument` 等，
+7. **gRPC 状态默认是 `Internal`。** 想在 gRPC 层区分 `InvalidArgument` 等，
    必须显式 `SetGRPCStatus`。
-7. **`status` / `codes` 不能从 grpc-go 导入。** Kitex 的
+8. **`status` / `codes` 不能从 grpc-go 导入。** Kitex 的
    `nphttp2/status.Status` 与 `google.golang.org/grpc/status.Status` 是不同类型，
    `SetGRPCStatus` 只接受前者。
 

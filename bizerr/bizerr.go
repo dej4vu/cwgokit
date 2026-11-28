@@ -84,14 +84,15 @@ func (c Code) BizExtra() map[string]string { return nil }
 // Code 以值类型实现 kerrors.BizStatusErrorIface，可直接作为 error 返回。
 var _ kerrors.BizStatusErrorIface = Code(0)
 
-// New 构造 Kitex 业务错误；message 为空时使用该错误码的默认文案。
+// New 构造 Kitex 业务错误；message 为空时优先使用码值自身的 BizMessage，
+// 码值未实现该接口时回退到本包的默认文案。
 func New[T ~int32](code T, message ...string) error {
-	return kerrors.NewGRPCBizStatusError(int32(code), resolveMessage(int32(code), message))
+	return kerrors.NewGRPCBizStatusError(int32(code), resolveMessage(code, message))
 }
 
 // NewWithExtra 构造携带额外信息的业务错误，例如限流返回 retry_after_seconds。
 func NewWithExtra[T ~int32](code T, extra map[string]string, message ...string) error {
-	return kerrors.NewGRPCBizStatusErrorWithExtra(int32(code), resolveMessage(int32(code), message), extra)
+	return kerrors.NewGRPCBizStatusErrorWithExtra(int32(code), resolveMessage(code, message), extra)
 }
 
 // Is 判断错误链中是否包含指定业务错误码。
@@ -112,9 +113,18 @@ func From(err error) (code int32, message string, ok bool) {
 	return bizErr.BizStatusCode(), bizErr.BizMessage(), true
 }
 
-func resolveMessage(code int32, message []string) string {
+type bizMessageProvider interface {
+	BizMessage() string
+}
+
+func resolveMessage[T ~int32](code T, message []string) string {
 	if len(message) > 0 && message[0] != "" {
 		return message[0]
 	}
-	return Code(code).Message()
+	if provider, ok := any(code).(bizMessageProvider); ok {
+		if msg := provider.BizMessage(); msg != "" {
+			return msg
+		}
+	}
+	return Code(int32(code)).Message()
 }
