@@ -1,9 +1,20 @@
-// Package errno defines the business error codes shared by cwgokit based
-// services, plus helpers that carry them over Kitex as BizStatusError values.
+// Package errno 定义跨服务通用的业务错误码，并提供 Kitex BizStatusError 的
+// 构造与提取辅助。
+//
+// 包内有两种形态：
+//
+//   - Code 是码值，以值类型实现 kerrors.BizStatusErrorIface，可以直接作为
+//     error 返回；它的 BizExtra 固定为 nil，也不实现 GRPCStatusIface。
+//   - New / NewWithExtra 返回 Kitex 的 *kerrors.GRPCBizStatusError，同时实现
+//     kerrors.BizStatusErrorIface 与 kerrors.GRPCStatusIface，因此可以自定义
+//     gRPC status 与 status.Details。
 //
 // 业务方自己的错误码无需依赖本包的具体常量：任何以 int32 为底层类型的枚举
 // 都可以直接传给 New、NewWithExtra 与 Is，只要它实现了 Kitex 的
 // kerrors.BizStatusErrorIface（BizStatusCode / BizMessage / BizExtra / Error）。
+//
+// 跨进程时业务码经 gRPC trailer 的 biz-status / biz-extra 传输，客户端通过
+// Is / From 还原。接口清单、传输细节与常见陷阱见 errno/README.md。
 package errno
 
 import (
@@ -69,6 +80,9 @@ func (c Code) BizMessage() string { return c.Message() }
 
 // BizExtra 返回额外信息，实现 kerrors.BizStatusErrorIface。
 func (c Code) BizExtra() map[string]string { return nil }
+
+// Code 以值类型实现 kerrors.BizStatusErrorIface，可直接作为 error 返回。
+var _ kerrors.BizStatusErrorIface = Code(0)
 
 // New 构造 Kitex 业务错误；message 为空时使用该错误码的默认文案。
 func New[T ~int32](code T, message ...string) error {

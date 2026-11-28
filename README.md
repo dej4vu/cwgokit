@@ -59,6 +59,11 @@ CloudWeGo 服务端运行时组件库：Kitex RPC 与 Hertz 网关共用的缓�
 业务错误码继续留在业务仓库的 IDL 中。任何以 `int32` 为底层类型、并实现
 `kerrors.BizStatusErrorIface` 的枚举都可以直接与 `errno` 协作：
 
+`Code` 与 `New` 对应两种形态：前者以值类型实现 `kerrors.BizStatusErrorIface`，
+可以直接作为 `error` 返回；后者返回 Kitex 的 `*kerrors.GRPCBizStatusError`，
+额外实现 `GRPCStatusIface`，可自定义 gRPC status 与 `status.Details`。
+接口清单、gRPC 传输链路与常见陷阱见 `errno/README.md`。
+
 ```go
 // 通用码
 return nil, errno.New(errno.Params)
@@ -75,6 +80,8 @@ code, msg, ok := errno.From(err)
 ```
 
 `gormx.WrapNotFound` 返回 `errno.RecordNotFound`，网关可直接透传该业务错误。
+判断错误请统一用 `errno.Is`：`New` 返回的是 `*GRPCBizStatusError`，与 `Code`
+不相等，`errors.Is` 只对裸 `Code` 成立。
 
 ## 使用
 

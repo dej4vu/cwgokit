@@ -57,6 +57,30 @@ func TestNew(t *testing.T) {
 	}
 }
 
+// TestKitexInterfaces 锁定文档中关于 Kitex 接口实现的结论。
+func TestKitexInterfaces(t *testing.T) {
+	var code any = Params
+	if _, ok := code.(kerrors.BizStatusErrorIface); !ok {
+		t.Fatal("Code must implement BizStatusErrorIface")
+	}
+	if _, ok := code.(kerrors.GRPCStatusIface); ok {
+		t.Fatal("Code must not implement GRPCStatusIface")
+	}
+
+	err := New(Params, "bad request")
+	if _, ok := err.(kerrors.BizStatusErrorIface); !ok {
+		t.Fatal("New must return a BizStatusErrorIface")
+	}
+	if _, ok := err.(kerrors.GRPCStatusIface); !ok {
+		t.Fatal("New must return a GRPCStatusIface")
+	}
+
+	plain := kerrors.NewBizStatusError(int32(Params), "bad request")
+	if _, ok := plain.(kerrors.GRPCStatusIface); ok {
+		t.Fatal("NewBizStatusError must not implement GRPCStatusIface")
+	}
+}
+
 func TestNewWithExtra(t *testing.T) {
 	err := NewWithExtra(TooManyRequest, map[string]string{"retry_after_seconds": "3"})
 	bizErr, ok := kerrors.FromBizStatusError(err)
@@ -113,5 +137,8 @@ func TestErrorsIs(t *testing.T) {
 	}
 	if errors.Is(err, Params) {
 		t.Fatalf("errors.Is(%v, Params) = true", err)
+	}
+	if errors.Is(New(RecordNotFound), RecordNotFound) {
+		t.Fatal("errors.Is(New(code), code) = true; use errno.Is for constructed errors")
 	}
 }
