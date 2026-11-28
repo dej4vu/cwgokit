@@ -297,3 +297,43 @@
 | T23 | 已完成 | 新增 `InitWithSearchers`，`Init` 保持默认 20 |
 | T24 | 已完成 | 新增 `NewAccessLogWithOptions`，无参版本行为不变 |
 | T25 | 已完成 | `MaxWait` 改为 `time.Duration`；写入成功日志降为 Debug |
+
+## 终验记录
+
+验收日期：2026-11-28
+验收提交：`17449af`（基线 `4ea0aab`）
+
+### 门禁
+
+| 检查项 | 结果 |
+|---|---|
+| `make test-race`（两个 module） | 通过 |
+| `make vet` | 通过 |
+| `make check-boundary` | 通过 |
+| `make lint`（golangci-lint v2.15.0，errcheck/govet/staticcheck/gosec/revive） | 两模块均 0 issues |
+| `gofmt -l .` | 无差异 |
+| `git diff --check` | 通过 |
+| 工作树 | 干净 |
+
+### 覆盖率变化
+
+| 包 | 整改前 | 整改后 |
+|---|---|---|
+| ratelimit | 0% | 100% |
+| redislock | 0% | 100% |
+| serversuite | 0% | 94.1% |
+| clientsuite | 0% | 75.0% |
+| hertz/mw | 84.2% | 90.0% |
+| cachex | 84.7% | 84.4%（拆分后统计口径变化） |
+
+核心库直接依赖 `kitex/pkg/klog` 的非测试文件：13 → 2（`logx/logger.go`、`serversuite/server.go`）。
+
+### 行为级复核（独立探针，`-race`）
+
+- T01：`Order` 为 `id; DROP TABLE ...`、`id, name`、`id DESC --`、`(select 1)` 均返回错误，表与数据完好。
+- T13：`FindByCondition` → `Create` → `FindByCondition` 立即可见新记录；仓库内 `TestFindByCondition_InvalidatedByWrites` 覆盖 Create / Update / Delete 三条路径。
+- 额外修复：`FindByID` 预热 not-found 哨兵后 `Create` 同 ID，再次 `FindByID` 能读到新记录。
+
+### 遗留
+
+- T19 发布步骤未执行：仓库当前无 remote。待添加远端后依次：推送 `main` → 打 `v0.1.0` 与 `hertz/v0.1.0`（同一提交）→ 推送 tag → 在 `hertz/` 执行 `go mod tidy` → 干净环境 `go get` 两个 module 并编译验证。
