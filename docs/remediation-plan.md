@@ -118,8 +118,8 @@
 ### T06 非业务错误码与文案矛盾
 
 - 位置：`hertz/responsex/response.go:44`
-- 问题：非 biz 错误统一回 `errno.Params`（参数错误码）配"服务繁忙"文案。前端按码判断会被误导。
-- 改动：非 biz 错误改用 `errno.ServiceErr` + `busyMessage`；`Params` 只用于绑定失败（`SendBindErrorResponse`）。
+- 问题：非 biz 错误统一回 `bizerr.Params`（参数错误码）配"服务繁忙"文案。前端按码判断会被误导。
+- 改动：非 biz 错误改用 `bizerr.ServiceErr` + `busyMessage`；`Params` 只用于绑定失败（`SendBindErrorResponse`）。
 - 验收：`SendErrResponse(errors.New("timeout"))` 输出 `code:10004`；更新 `response_test.go`。
 
 ## P1 设计隐患
@@ -200,7 +200,7 @@
 
 - 问题：核心库 13 个文件依赖 `cloudwego/kitex/pkg/klog`，连 `cachex`、`ratelimit`、`redislock` 这种与 RPC 无关的包也拉 Kitex。
 - 改动：`logx` 定义 `Logger` 接口 + `SetDefault`，默认实现桥接 `klog`；`cachex` / `ratelimit` / `redislock` / `kq` 改走 `logx`。
-- 验收：核心库直接 import `kitex/pkg/klog` 的文件从 13 个降到 ≤4（`clientsuite` / `serversuite` / `errno` / `kq/logger.go` 桥接层）。
+- 验收：核心库直接 import `kitex/pkg/klog` 的文件从 13 个降到 ≤4（`clientsuite` / `serversuite` / `bizerr` / `kq/logger.go` 桥接层）。
 
 ### T17 `cachex` 拆分（#16）
 
@@ -238,7 +238,7 @@
 
 ### T21 包注释名称不一致
 
-- `errno/errno.go:1`：包注释 `cwkit` → `cwgokit`。
+- `bizerr/bizerr.go:1`：包注释 `cwkit` → `cwgokit`。
 
 ### T22 注释事实错误
 

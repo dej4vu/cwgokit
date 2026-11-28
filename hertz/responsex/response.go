@@ -4,7 +4,7 @@ import (
 	"context"
 	"net/http"
 
-	"github.com/dej4vu/cwgokit/errno"
+	"github.com/dej4vu/cwgokit/bizerr"
 	"github.com/dej4vu/cwgokit/hertz/pbjson"
 
 	"github.com/cloudwego/hertz/pkg/app"
@@ -23,7 +23,7 @@ func SendSuccessResponse(ctx context.Context, c *app.RequestContext, _ int, data
 	body, err := enc.Success(data)
 	if err != nil {
 		hlog.CtxErrorf(ctx, "gateway encode response error: %v", err)
-		body = enc.Error(int32(errno.ServiceErr), busyMessage)
+		body = enc.Error(int32(bizerr.ServiceErr), busyMessage)
 	}
 	c.Data(http.StatusOK, pbjson.ContentType, body)
 	pbjson.Put(enc)
@@ -41,7 +41,7 @@ func SendErrResponse(ctx context.Context, c *app.RequestContext, _ int, err erro
 		return
 	}
 	hlog.CtxErrorf(ctx, "gateway error: %v", err)
-	sendError(c, int32(errno.ServiceErr), busyMessage)
+	sendError(c, int32(bizerr.ServiceErr), busyMessage)
 }
 
 // SendBindErrorResponse 处理请求绑定分支的错误：到达这里的错误一定来自
@@ -52,7 +52,7 @@ func SendBindErrorResponse(ctx context.Context, c *app.RequestContext, err error
 		return
 	}
 	hlog.CtxErrorf(ctx, "bind request error: %v", err)
-	sendError(c, int32(errno.Params), paramsMessage)
+	sendError(c, int32(bizerr.Params), paramsMessage)
 }
 
 func sendError(c *app.RequestContext, code int32, message string) {

@@ -17,7 +17,7 @@ package gormx
 import (
 	"errors"
 
-	"github.com/dej4vu/cwgokit/errno"
+	"github.com/dej4vu/cwgokit/bizerr"
 	"gorm.io/gorm"
 )
 
@@ -28,7 +28,7 @@ func IsNotFound(err error) bool {
 }
 
 // WrapNotFound 将 GORM 的 ErrRecordNotFound 转换为业务错误码
-// 记录不存在时返回 (零值, errno.RecordNotFound)，其他错误正常返回
+// 记录不存在时返回 (零值, bizerr.RecordNotFound)，其他错误正常返回
 // 用法示例:
 //
 //	m, err := dao.g.Where("id = ?", id).First(ctx)
@@ -37,7 +37,7 @@ func WrapNotFound[T any](value T, err error) (T, error) {
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			var zero T
-			return zero, errno.RecordNotFound
+			return zero, bizerr.RecordNotFound
 		}
 		return value, err
 	}

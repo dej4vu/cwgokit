@@ -1,4 +1,4 @@
-# errno
+# bizerr
 
 跨服务通用的业务错误码，以及把错误码搬到 Kitex 链路上的适配层。
 
@@ -19,11 +19,11 @@
 
 ## 两种角色
 
-`errno` 里有两个容易混淆的概念，先分清楚再谈接口：
+`bizerr` 里有两个容易混淆的概念，先分清楚再谈接口：
 
 | 角色 | 具体类型 | 用途 |
 |---|---|---|
-| 码值 | `errno.Code`（`int32` 底层） | 进程内比较、作为常量使用、直接 `return` |
+| 码值 | `bizerr.Code`（`int32` 底层） | 进程内比较、作为常量使用、直接 `return` |
 | 线上错误 | `*kerrors.GRPCBizStatusError` | 跨进程传输，携带 code / message / extra |
 
 `Code` 是"错误码本身"，`New` 构造的是"可传输的错误对象"。两者实现了不同的
@@ -33,7 +33,7 @@
 
 | 类型 | `error` | `kerrors.BizStatusErrorIface` | `kerrors.GRPCStatusIface` |
 |---|---|---|---|
-| `errno.Code` | ✅ | ✅ | ❌ |
+| `bizerr.Code` | ✅ | ✅ | ❌ |
 | `*kerrors.GRPCBizStatusError`（`New` / `NewWithExtra` 的返回值） | ✅ | ✅ | ✅ |
 | `*kerrors.BizStatusError`（Kitex 的 `NewBizStatusError`） | ✅ | ✅ | ❌ |
 
@@ -99,31 +99,31 @@ HTTP2 meta handler，服务端按连接前缀自动识别协议）：
 
 ```go
 // 通用码：默认文案
-return nil, errno.New(errno.Params)
+return nil, bizerr.New(bizerr.Params)
 
 // 通用码：自定义文案
-return nil, errno.New(errno.Params, "手机号格式不正确")
+return nil, bizerr.New(bizerr.Params, "手机号格式不正确")
 
 // 业务枚举（来自项目自己的 IDL）：按 int32 传值，无需依赖本包的常量
-return nil, errno.New(pb.ErrCode_UserTokenInvalid, "登录状态无效")
+return nil, bizerr.New(pb.ErrCode_UserTokenInvalid, "登录状态无效")
 
 // 需要携带结构化信息
-return nil, errno.NewWithExtra(errno.TooManyRequest,
+return nil, bizerr.NewWithExtra(bizerr.TooManyRequest,
 	map[string]string{"retry_after_seconds": "3"})
 
 // 没有任何附加信息时，也可以直接返回码值
-return nil, errno.RecordNotFound
+return nil, bizerr.RecordNotFound
 ```
 
 ### 客户端
 
 ```go
 // 按数值判断，可跨类型、可穿透 %w 包装
-if errno.Is(err, errno.RecordNotFound) { ... }
-if errno.Is(err, pb.ErrCode_UserTokenInvalid) { ... }
+if bizerr.Is(err, bizerr.RecordNotFound) { ... }
+if bizerr.Is(err, pb.ErrCode_UserTokenInvalid) { ... }
 
 // 取出码值与文案
-code, msg, ok := errno.From(err)
+code, msg, ok := bizerr.From(err)
 if !ok {
 	// 不是业务错误：超时、连接失败、服务内部错误等
 }
@@ -145,7 +145,7 @@ import (
 	kstatus "github.com/cloudwego/kitex/pkg/remote/trans/nphttp2/status"
 )
 
-err := errno.New(errno.Params, "bad request")
+err := bizerr.New(bizerr.Params, "bad request")
 if gs, ok := err.(kerrors.GRPCStatusIface); ok {
 	st := kstatus.New(kcodes.InvalidArgument, "bad request")
 	st, _ = st.WithDetails(detailMsg)
@@ -159,9 +159,9 @@ return nil, err
 ## 常见陷阱
 
 1. **`errors.Is` 不能用来比较 `New` 的返回值。** `New` 返回的是
-   `*GRPCBizStatusError`，与 `Code` 不相等；应统一使用 `errno.Is`。
+   `*GRPCBizStatusError`，与 `Code` 不相等；应统一使用 `bizerr.Is`。
    `errors.Is` 只对裸 `Code`（含 `Code` 的 `%w` 包装）成立。
-2. **不要用 `New(errno.Success)` 表示成功。** 它会构造一个 code=0 的真实错误，
+2. **不要用 `New(bizerr.Success)` 表示成功。** 它会构造一个 code=0 的真实错误，
    下游 `From` 返回 `ok=true`，但调用链已经把它当失败处理。
 3. **包装必须用 `%w`。** `fmt.Errorf("dao: %v", err)` 会切断错误链，
    `Is` 与 `From` 都会失败。
@@ -178,6 +178,6 @@ return nil, err
 
 | 包 | 关系 |
 |---|---|
-| `gormx` | `WrapNotFound` 把 `gorm.ErrRecordNotFound` 转成 `errno.RecordNotFound` |
+| `gormx` | `WrapNotFound` 把 `gorm.ErrRecordNotFound` 转成 `bizerr.RecordNotFound` |
 | `hertz/responsex` | 把业务错误转成统一响应信封（code + msg） |
 | `serversuite` | 日志中间件通过 `logx.FormatRPCPayload` 记录响应，不改变错误本身 |

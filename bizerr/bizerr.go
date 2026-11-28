@@ -1,4 +1,4 @@
-// Package errno 定义跨服务通用的业务错误码，并提供 Kitex BizStatusError 的
+// Package bizerr 定义跨服务通用的业务错误码，并提供 Kitex BizStatusError 的
 // 构造与提取辅助。
 //
 // 包内有两种形态：
@@ -14,8 +14,8 @@
 // kerrors.BizStatusErrorIface（BizStatusCode / BizMessage / BizExtra / Error）。
 //
 // 跨进程时业务码经 gRPC trailer 的 biz-status / biz-extra 传输，客户端通过
-// Is / From 还原。接口清单、传输细节与常见陷阱见 errno/README.md。
-package errno
+// Is / From 还原。接口清单、传输细节与常见陷阱见 bizerr/README.md。
+package bizerr
 
 import (
 	"fmt"

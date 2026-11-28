@@ -27,7 +27,7 @@ CloudWeGo 服务端运行时组件库：Kitex RPC 与 Hertz 网关共用的缓�
 | `cachex` | GORM + Redis 的缓存仓库抽象、计数缓存、单飞与批量失效 |
 | `clientsuite` | Kitex 客户端公共套件（etcd 解析、gRPC、超时、tracing） |
 | `cryptox` | AES-GCM 加解密 |
-| `errno` | 通用业务错误码与 Kitex BizStatusError 辅助函数 |
+| `bizerr` | 通用业务错误码与 Kitex BizStatusError 辅助函数 |
 | `gormx` | GORM 连接池与 not-found 语义转换 |
 | `iplocator` | 基于 ip2region 离线库的 IP 归属地解析 |
 | `ipx` | 客户端 IP 解析与规范化（X-Forwarded-For / X-Real-IP） |
@@ -55,32 +55,32 @@ CloudWeGo 服务端运行时组件库：Kitex RPC 与 Hertz 网关共用的缓�
 
 ## 错误码
 
-`errno` 只定义跨服务通用的错误码（参数错误、服务内部错误、记录不存在等），
+`bizerr` 只定义跨服务通用的错误码（参数错误、服务内部错误、记录不存在等），
 业务错误码继续留在业务仓库的 IDL 中。任何以 `int32` 为底层类型、并实现
-`kerrors.BizStatusErrorIface` 的枚举都可以直接与 `errno` 协作：
+`kerrors.BizStatusErrorIface` 的枚举都可以直接与 `bizerr` 协作：
 
 `Code` 与 `New` 对应两种形态：前者以值类型实现 `kerrors.BizStatusErrorIface`，
 可以直接作为 `error` 返回；后者返回 Kitex 的 `*kerrors.GRPCBizStatusError`，
 额外实现 `GRPCStatusIface`，可自定义 gRPC status 与 `status.Details`。
-接口清单、gRPC 传输链路与常见陷阱见 `errno/README.md`。
+接口清单、gRPC 传输链路与常见陷阱见 `bizerr/README.md`。
 
 ```go
 // 通用码
-return nil, errno.New(errno.Params)
-return nil, errno.New(errno.Params, "手机号格式不正确")
+return nil, bizerr.New(bizerr.Params)
+return nil, bizerr.New(bizerr.Params, "手机号格式不正确")
 
 // 业务枚举（来自项目自己的 IDL 生成代码）
-return nil, errno.New(errno.Err_UserTokenInvalid, "登录状态无效")
+return nil, bizerr.New(pb.ErrCode_UserTokenInvalid, "登录状态无效")
 
 // 判断错误码：按数值比较，可以跨类型
-if errno.Is(err, errno.RecordNotFound) { ... }
+if bizerr.Is(err, bizerr.RecordNotFound) { ... }
 
 // 提取业务错误码与文案
-code, msg, ok := errno.From(err)
+code, msg, ok := bizerr.From(err)
 ```
 
-`gormx.WrapNotFound` 返回 `errno.RecordNotFound`，网关可直接透传该业务错误。
-判断错误请统一用 `errno.Is`：`New` 返回的是 `*GRPCBizStatusError`，与 `Code`
+`gormx.WrapNotFound` 返回 `bizerr.RecordNotFound`，网关可直接透传该业务错误。
+判断错误请统一用 `bizerr.Is`：`New` 返回的是 `*GRPCBizStatusError`，与 `Code`
 不相等，`errors.Is` 只对裸 `Code` 成立。
 
 ## 使用

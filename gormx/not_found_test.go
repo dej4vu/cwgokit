@@ -7,7 +7,7 @@ import (
 
 	"gorm.io/gorm"
 
-	"github.com/dej4vu/cwgokit/errno"
+	"github.com/dej4vu/cwgokit/bizerr"
 )
 
 type notFoundUser struct {
@@ -38,8 +38,8 @@ func TestIsNotFound(t *testing.T) {
 
 func TestWrapNotFound(t *testing.T) {
 	value, err := WrapNotFound(notFoundUser{ID: 7, Name: "alice"}, gorm.ErrRecordNotFound)
-	if !errors.Is(err, errno.RecordNotFound) {
-		t.Fatalf("WrapNotFound error = %v, want errno.RecordNotFound", err)
+	if !errors.Is(err, bizerr.RecordNotFound) {
+		t.Fatalf("WrapNotFound error = %v, want bizerr.RecordNotFound", err)
 	}
 	if value.ID != 0 || value.Name != "" {
 		t.Fatalf("WrapNotFound value = %+v, want zero value", value)
@@ -58,8 +58,8 @@ func TestWrapNotFound(t *testing.T) {
 func TestWrapNotFoundPointer(t *testing.T) {
 	input := &notFoundUser{ID: 7, Name: "alice"}
 	value, err := WrapNotFound(input, fmt.Errorf("query user: %w", gorm.ErrRecordNotFound))
-	if !errors.Is(err, errno.RecordNotFound) {
-		t.Fatalf("WrapNotFound error = %v, want errno.RecordNotFound", err)
+	if !errors.Is(err, bizerr.RecordNotFound) {
+		t.Fatalf("WrapNotFound error = %v, want bizerr.RecordNotFound", err)
 	}
 	if value != nil {
 		t.Fatalf("WrapNotFound value = %+v, want nil", value)

@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dej4vu/cwgokit/errno"
+	"github.com/dej4vu/cwgokit/bizerr"
 
 	"github.com/cloudwego/hertz/pkg/app"
 	"github.com/cloudwego/hertz/pkg/app/server"
@@ -101,10 +101,10 @@ func TestSendErrResponsePassesThroughBizError(t *testing.T) {
 		err  error
 		code string
 	}{
-		"errno value":         {errno.RecordNotFound, `"code":10007`},
-		"errno wrapped":       {fmt.Errorf(`dao: %w`, errno.RecordNotFound), `"code":10007`},
-		"kerrors biz":         {errno.New(errno.TooManyRequest), `"code":10003`},
-		"kerrors biz wrapped": {fmt.Errorf(`call user rpc: %w`, errno.New(errno.TooManyRequest)), `"code":10003`},
+		"bizerr value":        {bizerr.RecordNotFound, `"code":10007`},
+		"bizerr wrapped":      {fmt.Errorf(`dao: %w`, bizerr.RecordNotFound), `"code":10007`},
+		"kerrors biz":         {bizerr.New(bizerr.TooManyRequest), `"code":10003`},
+		"kerrors biz wrapped": {fmt.Errorf(`call user rpc: %w`, bizerr.New(bizerr.TooManyRequest)), `"code":10003`},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {

@@ -1,4 +1,4 @@
-package errno
+package bizerr
 
 import (
 	"errors"
@@ -139,6 +139,6 @@ func TestErrorsIs(t *testing.T) {
 		t.Fatalf("errors.Is(%v, Params) = true", err)
 	}
 	if errors.Is(New(RecordNotFound), RecordNotFound) {
-		t.Fatal("errors.Is(New(code), code) = true; use errno.Is for constructed errors")
+		t.Fatal("errors.Is(New(code), code) = true; use bizerr.Is for constructed errors")
 	}
 }
