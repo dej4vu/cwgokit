@@ -134,6 +134,13 @@ require github.com/dej4vu/cwgokit/hertz v0.1.0
 追加一跳，因此 `ipx.Resolve` 取倒数第二项，忽略客户端伪造的前缀。拓扑不同（例如
 多一层代理）时用 `ipx.ResolveWithHops(..., trustedProxyHops)` 显式指定可信跳数。
 
+### logx
+
+默认实现直接转发给 `klog.DefaultLogger()`，日志里的 `file:line` 与直接调用
+`klog.Infof` 一致。切换日志实现时优先配置 klog（`klog.SetLogger` /
+`klog.SetOutput`）；`logx.SetDefault` 用于整体替换为自定义 `Logger`，该实现
+需要自行处理包装层带来的调用栈深度差异。
+
 ### hertz/mw
 
 - `NewCORS(allowOrigins)`：传空切片等价于 `["*"]`；通配来源时自动关闭
