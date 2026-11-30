@@ -18,7 +18,7 @@ import (
 // 注入点见 config.go(toReaderConfig) 与 pusher.go(NewPusher)。
 var (
 	kafkaInfoLogger = kafka.LoggerFunc(func(format string, args ...any) {
-		msg := strings.TrimRight(fmt.Sprintf(format, args...), "\n\r ") // 部分 kafka-go 格式串以 "\n" 结尾
+		msg := kafkaLogMessage(format, args...)
 		// kafka-go 长轮询空闲心跳:分区在 MaxWait 内无新消息时 broker 返回空(协议 code 7),
 		// 属正常现象,但每 MaxWait 每分区一条会刷屏,降级到 DEBUG。其余 INFO 事件(rebalance
 		// 订阅/seek、消费组 loop 等)与 ErrorLogger 不受影响。
@@ -29,6 +29,13 @@ var (
 		logx.Infof("[kq] %s", msg)
 	})
 	kafkaErrorLogger = kafka.LoggerFunc(func(format string, args ...any) {
-		logx.Errorf("[kq] %s", strings.TrimRight(fmt.Sprintf(format, args...), "\n\r "))
+		logx.Errorf("[kq] %s", kafkaLogMessage(format, args...))
 	})
 )
+
+// kafkaLogMessage 把 kafka-go 的多行内部事件压成一行。kafka-go 的部分消息
+// (例如 committed offsets 的 topic/partition 列表)用 "\n" 和 "\t" 排版,
+// 直接落日志会被拆成多条,也不利于日志采集按行解析。
+func kafkaLogMessage(format string, args ...any) string {
+	return strings.Join(strings.Fields(fmt.Sprintf(format, args...)), " ")
+}
