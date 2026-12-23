@@ -19,15 +19,42 @@ const (
 	maxResponseBodyLogSize = 512
 )
 
-// NewAccessLog 返回请求 ID 与访问日志中间件。
-// 字段包含 requestId、query、请求体与响应体；敏感字段由 logx 脱敏。
-func NewAccessLog() []app.HandlerFunc {
-	return NewAccessLogWithOptions([]string{"platform", "deviceId", "appVersion"})
+// AccessLogOption 定制访问日志中间件。
+type AccessLogOption func(*accessLogOptions)
+
+type accessLogOptions struct {
+	maxResponseBodyLogSize int
 }
 
-// NewAccessLogWithOptions 与 NewAccessLog 相同，但可以指定要额外记录的请求头。
-func NewAccessLogWithOptions(extraHeaders []string) []app.HandlerFunc {
-	return []app.HandlerFunc{requestID(), accessLog(extraHeaders)}
+func defaultAccessLogOptions() accessLogOptions {
+	return accessLogOptions{maxResponseBodyLogSize: maxResponseBodyLogSize}
+}
+
+// WithMaxResponseBodyLogSize 设置响应体日志的最大字节数。
+// 非正值保持默认值 512 字节。
+func WithMaxResponseBodyLogSize(size int) AccessLogOption {
+	return func(options *accessLogOptions) {
+		if size > 0 {
+			options.maxResponseBodyLogSize = size
+		}
+	}
+}
+
+// NewAccessLog 返回请求 ID 与访问日志中间件。
+// 字段包含 requestId、query、请求体与响应体；敏感字段由 logx 脱敏。
+func NewAccessLog(options ...AccessLogOption) []app.HandlerFunc {
+	return NewAccessLogWithOptions([]string{"platform", "deviceId", "appVersion"}, options...)
+}
+
+// NewAccessLogWithOptions 与 NewAccessLog 相同，但可以指定要额外记录的请求头与访问日志选项。
+func NewAccessLogWithOptions(extraHeaders []string, options ...AccessLogOption) []app.HandlerFunc {
+	resolved := defaultAccessLogOptions()
+	for _, option := range options {
+		if option != nil {
+			option(&resolved)
+		}
+	}
+	return []app.HandlerFunc{requestID(), accessLog(extraHeaders, resolved.maxResponseBodyLogSize)}
 }
 
 func requestID() app.HandlerFunc {
@@ -65,7 +92,7 @@ func isValidRequestID(id string) bool {
 	return true
 }
 
-func accessLog(extraHeaders []string) app.HandlerFunc {
+func accessLog(extraHeaders []string, responseBodyLogSize int) app.HandlerFunc {
 	return func(ctx context.Context, c *app.RequestContext) {
 		start := time.Now()
 		c.Next(ctx)
@@ -91,7 +118,7 @@ func accessLog(extraHeaders []string) app.HandlerFunc {
 			formatExtraHeaders(c, extraHeaders),
 			contentType,
 			logx.FormatJSONPayload(c.Request.Body(), contentType, maxRequestBodyLogSize),
-			logx.FormatJSONPayload(c.Response.Body(), c.Response.Header.Get("Content-Type"), maxResponseBodyLogSize),
+			logx.FormatJSONPayload(c.Response.Body(), c.Response.Header.Get("Content-Type"), responseBodyLogSize),
 		)
 	}
 }

@@ -21,7 +21,7 @@ fmt:
 
 tidy:
 	$(GO) mod tidy
-	@echo "hertz 按发布 tag 引用核心库；v0.1.0 推送后执行: cd hertz && $(GO) mod tidy"
+	@echo "hertz 按发布 tag 引用核心库；核心库 tag 推送后执行: cd hertz && $(GO) mod tidy"
 
 check-boundary:
 	@if $(GO) list -deps ./... | grep -q 'github.com/cloudwego/hertz'; then \

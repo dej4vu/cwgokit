@@ -88,13 +88,13 @@ code, msg, ok := bizerr.From(err)
 核心库：
 
 ```go
-require github.com/dej4vu/cwgokit v0.1.0
+require github.com/dej4vu/cwgokit v0.3.0
 ```
 
 网关工程额外引入：
 
 ```go
-require github.com/dej4vu/cwgokit/hertz v0.1.0
+require github.com/dej4vu/cwgokit/hertz v0.3.0
 ```
 
 两个 module 版本保持同步：核心库打 `vX.Y.Z`，网关库打 `hertz/vX.Y.Z`，两个 tag
@@ -146,7 +146,9 @@ require github.com/dej4vu/cwgokit/hertz v0.1.0
 - `NewCORS(allowOrigins)`：传空切片等价于 `["*"]`；通配来源时自动关闭
   `AllowCredentials`，避免浏览器的非法组合。来源白名单明确时才允许携带凭证。
 - `NewAccessLog()` 默认记录 `platform` / `deviceId` / `appVersion`；
-  `NewAccessLogWithOptions([]string{...})` 可替换为任意请求头。
+  `NewAccessLogWithOptions([]string{...}, ...)` 可替换为任意请求头。
+  两个构造函数都支持 `WithMaxResponseBodyLogSize(size)` 调整响应体日志上限
+  （默认 512 字节，非正值保持默认值）。
 - 访问日志与 `mw.ClientIP` 共用 `ipx` 的解析结果，业务层拿到的 IP 与日志一致。
 
 ## 开发
@@ -160,9 +162,9 @@ make check-boundary # 校验核心库未引入 Hertz
 make tidy          # 同步核心库 go.mod；hertz 待核心库发版后单独 tidy
 ```
 
-`hertz/go.mod` 按发布版本 `v0.1.0` 引用核心库，不含 `replace`。本地开发由
+`hertz/go.mod` 按发布版本 `v0.3.0` 引用核心库，不含 `replace`。本地开发由
 `go.work` 的 workspace `replace` 指回当前工作树，因此构建与测试不依赖已发布
-版本；但 `go mod tidy` 不做 workspace 替换，需等 `v0.1.0` tag 推送后在
+版本；但 `go mod tidy` 不做 workspace 替换，需等 `v0.3.0` tag 推送后在
 `hertz/` 目录单独执行 `go mod tidy`。
 
 Kafka 集成测试在本地 broker 不可达时自动跳过；IP 归属地测试需要设置

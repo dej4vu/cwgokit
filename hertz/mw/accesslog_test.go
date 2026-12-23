@@ -3,6 +3,7 @@ package mw
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -116,5 +117,66 @@ func TestAccessLogWithOptions(t *testing.T) {
 	}
 	if strings.Contains(got, "platform=") {
 		t.Fatalf("access log should not contain default headers when overridden: %s", got)
+	}
+}
+
+func TestAccessLogWithMaxResponseBodyLogSize(t *testing.T) {
+	body := `{"payload":"` + strings.Repeat("a", 700) + `"}`
+	tests := []struct {
+		name          string
+		option        AccessLogOption
+		wantTruncated bool
+	}{
+		{
+			name:          "default limit",
+			wantTruncated: true,
+		},
+		{
+			name:          "custom larger limit",
+			option:        WithMaxResponseBodyLogSize(len(body) + 1),
+			wantTruncated: false,
+		},
+		{
+			name:          "custom smaller limit",
+			option:        WithMaxResponseBodyLogSize(64),
+			wantTruncated: true,
+		},
+		{
+			name:          "non-positive keeps default",
+			option:        WithMaxResponseBodyLogSize(0),
+			wantTruncated: true,
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			var logs bytes.Buffer
+			hlog.SetOutput(&logs)
+			defer hlog.SetOutput(os.Stdout)
+
+			h := server.New()
+			if test.option != nil {
+				h.Use(NewAccessLog(test.option)...)
+			} else {
+				h.Use(NewAccessLog()...)
+			}
+			h.GET("/payload", func(_ context.Context, c *app.RequestContext) {
+				c.Data(200, "application/json", []byte(body))
+			})
+
+			ut.PerformRequest(h.Engine, "GET", "/payload", nil)
+
+			got := logs.String()
+			truncatedMarker := fmt.Sprintf("...(truncated, total %d bytes)", len(body))
+			if test.wantTruncated {
+				if !strings.Contains(got, truncatedMarker) {
+					t.Fatalf("access log should contain %q: %s", truncatedMarker, got)
+				}
+				return
+			}
+			if strings.Contains(got, "truncated") || !strings.Contains(got, body) {
+				t.Fatalf("access log should contain the full response body: %s", got)
+			}
+		})
 	}
 }

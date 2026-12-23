@@ -5,7 +5,7 @@ go 1.25.0
 require (
 	github.com/cloudwego/hertz v0.10.6
 	github.com/cloudwego/kitex v0.16.4
-	github.com/dej4vu/cwgokit v0.2.0
+	github.com/dej4vu/cwgokit v0.3.0
 	github.com/google/uuid v1.6.0
 	github.com/hertz-contrib/cors v0.1.0
 	github.com/stretchr/testify v1.10.0
