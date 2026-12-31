@@ -28,7 +28,7 @@ CloudWeGo 服务端运行时组件库：Kitex RPC 与 Hertz 网关共用的缓�
 | `clientsuite` | Kitex 客户端公共套件（etcd 解析、gRPC、超时、tracing） |
 | `cryptox` | AES-GCM 加解密 |
 | `bizerr` | 通用业务错误码与 Kitex BizStatusError 辅助函数 |
-| `gormx` | GORM 连接池与 not-found 语义转换 |
+| `gormx` | GORM 连接池、基于 klog 的 SQL 日志与 not-found 语义转换 |
 | `iplocator` | 基于 ip2region 离线库的 IP 归属地解析 |
 | `ipx` | 客户端 IP 解析与规范化（X-Forwarded-For / X-Real-IP） |
 | `logx` | 日志接口与结构化 payload 脱敏 |
@@ -103,6 +103,37 @@ require github.com/dej4vu/cwgokit/hertz v0.3.0
 不保留 `replace`。
 
 ## 使用约束
+
+### gormx
+
+`NewLogger` 提供基于 `klog` 的 GORM logger：
+
+```go
+db, err := gorm.Open(mysql.Open(dsn), &gorm.Config{
+    Logger: gormx.NewLogger(
+        gormx.WithLogLevel(logger.Info),
+        gormx.WithSlowThreshold(200*time.Millisecond),
+        gormx.WithIgnoreRecordNotFoundError(true),
+    ),
+})
+```
+
+- 默认值与 GORM 默认 logger 对齐：`SlowThreshold=200ms`、`LogLevel=logger.Warn`、
+  `IgnoreRecordNotFoundError=false`、`ParameterizedQueries=false`。
+- `Trace` 与 GORM 默认 logger 语义一致：Silent 不输出；错误走 `klog.CtxErrorf`，
+  慢 SQL（耗时超过 `SlowThreshold` 且阈值非 0）走 `klog.CtxWarnf`，`LogLevel=Info`
+  时普通 SQL 走 `klog.CtxInfof`；`fc()` 仅在确实需要输出日志时调用。日志为单行：
+  普通 `[1.234ms] [rows:1] SELECT ...`，慢 SQL 前缀 `SLOW SQL >= 200ms `，
+  错误为 `<err> ` 前缀；`rows` 为 `-1` 时显示 `-`。
+- `Info` / `Warn` / `Error` 同样按 `LogLevel` 过滤并调用 `klog` 的 Ctx 接口，
+  GORM 传入的 `ctx` 会透传；使用 `kitexzap` 时日志自动携带 `trace_id` / `span_id`。
+- caller 语义：当 `klog` 直接注册 `kitexzap.Logger` 且按项目约定配置
+  `zap.AddCaller()` + `zap.AddCallerSkip(3)` 时，logger 会克隆一份并追加 GORM
+  内部帧偏移，日志 `caller` 指向发起 SQL 的 DAO 调用行。若 `klog` 被其他日志实现
+  或自定义包装层接管，`ctx` 仍会透传，caller 由该实现自身的栈深处理决定。
+- `ParameterizedQueries=true` 时实现 `gorm.ParamsFilter`，SQL 保留 `?` 占位符、
+  不展开参数。
+- `LogMode(level)` 返回独立副本，不修改原 logger。
 
 ### cachex
 
