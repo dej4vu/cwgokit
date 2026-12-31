@@ -32,6 +32,7 @@ CloudWeGo 服务端运行时组件库：Kitex RPC 与 Hertz 网关共用的缓�
 | `iplocator` | 基于 ip2region 离线库的 IP 归属地解析 |
 | `ipx` | 客户端 IP 解析与规范化（X-Forwarded-For / X-Real-IP） |
 | `logx` | 日志接口与结构化 payload 脱敏 |
+| `outbox` | 事务性 outbox 的唤醒、兜底轮询调度与 `FOR UPDATE SKIP LOCKED` 租约认领 |
 | `queue/kq` | Kafka 消费者/生产者封装（重试、退避、DLQ、幂等、错误落库） |
 | `ratelimit` | 基于 Redis 的限流 |
 | `redislock` | 基于 Redis 的分布式锁 |
@@ -39,6 +40,9 @@ CloudWeGo 服务端运行时组件库：Kitex RPC 与 Hertz 网关共用的缓�
 
 `queue/kq` 的停机语义、DLQ 信封 v2 与 `Permanent` 用法见
 [queue/kq/README.md](queue/kq/README.md)。
+
+`outbox` 的三层结构、与业务侧的分工以及表结构要求见
+[outbox/README.md](outbox/README.md)。
 
 网关库：
 
@@ -199,4 +203,5 @@ make tidy          # 同步核心库 go.mod；hertz 待核心库发版后单独 
 `hertz/` 目录单独执行 `go mod tidy`。
 
 Kafka 集成测试在本地 broker 不可达时自动跳过；IP 归属地测试需要设置
-`CWGOKIT_IP2REGION_DB` 指向 `ip2region_v4.xdb`。
+`CWGOKIT_IP2REGION_DB` 指向 `ip2region_v4.xdb`；outbox 的 MySQL 行锁用例需要
+`-tags=integration` 并设置 `CWGOKIT_MYSQL_DSN`。
