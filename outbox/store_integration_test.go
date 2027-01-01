@@ -28,6 +28,7 @@ const mysqlOutboxDDL = `
 CREATE TABLE IF NOT EXISTS event_outbox_it (
 	id            BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
 	topic         VARCHAR(128)    NOT NULL,
+	aggregate_id  VARCHAR(64)     NOT NULL DEFAULT '',
 	payload       LONGBLOB        NOT NULL,
 	status        TINYINT         NOT NULL DEFAULT 0,
 	attempts      INT             NOT NULL DEFAULT 0,
@@ -57,11 +58,12 @@ func openMySQL(t *testing.T) *gorm.DB {
 	// 并发 claim 需要至少两个独立连接；SKIP LOCKED 的行为依赖连接各自的会话。
 	sqlDB.SetMaxOpenConns(8)
 	sqlDB.SetMaxIdleConns(8)
+	// 测试表只属于集成测试，先删再建，避免旧版 DDL 残留（CREATE IF NOT EXISTS 不会补列）。
+	if err := db.Exec("DROP TABLE IF EXISTS event_outbox_it").Error; err != nil {
+		t.Fatalf("drop table: %v", err)
+	}
 	if err := db.Exec(mysqlOutboxDDL).Error; err != nil {
 		t.Fatalf("create table: %v", err)
-	}
-	if err := db.Exec("TRUNCATE TABLE event_outbox_it").Error; err != nil {
-		t.Fatalf("truncate: %v", err)
 	}
 	return db
 }
@@ -86,6 +88,38 @@ func insertMySQLEvent(t *testing.T, db *gorm.DB, payload string, status int8, ne
 		t.Fatalf("last id: %v", err)
 	}
 	return id
+}
+
+// TestMySQLClaimReturnsExtraColumns 验证附加列随 Event 带回（topic / 分区键）。
+func TestMySQLClaimReturnsExtraColumns(t *testing.T) {
+	db := openMySQL(t)
+	store := outbox.NewStore(db, "event_outbox_it", outbox.Status{Pending: 0, Sending: 1, Sent: 2, Dead: 3},
+		outbox.WithExtraColumns("topic", "aggregate_id"))
+
+	now := time.Now().Truncate(time.Second)
+	if err := db.Exec(`INSERT INTO event_outbox_it
+		(topic, aggregate_id, payload, status, attempts, created_at, updated_at)
+		VALUES (?, ?, ?, 0, 0, ?, ?)`,
+		"order.paid", "ord-42", []byte(`{"a":1}`), now, now).Error; err != nil {
+		t.Fatalf("insert: %v", err)
+	}
+
+	event, err := store.Claim(context.Background(), now, time.Minute)
+	if err != nil {
+		t.Fatalf("claim: %v", err)
+	}
+	if event == nil {
+		t.Fatal("expected an event")
+	}
+	if event.Extras["topic"] != "order.paid" {
+		t.Errorf("Extras[topic] = %q", event.Extras["topic"])
+	}
+	if event.Extras["aggregate_id"] != "ord-42" {
+		t.Errorf("Extras[aggregate_id] = %q", event.Extras["aggregate_id"])
+	}
+	if event.Attempts != 0 || string(event.Payload) != `{"a":1}` {
+		t.Errorf("fixed columns broken: attempts=%d payload=%q", event.Attempts, event.Payload)
+	}
 }
 
 // TestMySQLClaimSkipLockedIsExclusive 验证：一个连接持有行锁时，另一个连接的

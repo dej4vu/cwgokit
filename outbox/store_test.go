@@ -473,3 +473,104 @@ func TestNewStoreEmptyColumnsKeepDefaults(t *testing.T) {
 		t.Fatalf("expected event %d, got %+v", id, event)
 	}
 }
+
+func TestClaimReturnsExtraColumns(t *testing.T) {
+	db := openTestDB(t)
+	if err := db.Exec(`ALTER TABLE event_outbox ADD COLUMN aggregate_id TEXT NOT NULL DEFAULT ''`).Error; err != nil {
+		t.Fatalf("add column: %v", err)
+	}
+	store := outbox.NewStore(db, "event_outbox", testStatus,
+		outbox.WithExtraColumns("topic", "aggregate_id"))
+
+	now := time.Now().Truncate(time.Second)
+	if err := db.Exec(`INSERT INTO event_outbox
+		(topic, aggregate_id, payload, status, attempts, created_at, updated_at)
+		VALUES (?, ?, ?, ?, 0, ?, ?)`,
+		"order.paid", "ord-42", []byte(`{"a":1}`), testStatus.Pending, now, now).Error; err != nil {
+		t.Fatalf("insert: %v", err)
+	}
+
+	event, err := store.Claim(context.Background(), now, time.Minute)
+	if err != nil {
+		t.Fatalf("claim: %v", err)
+	}
+	if event == nil {
+		t.Fatal("expected an event")
+	}
+	if event.Extras["topic"] != "order.paid" || event.Extras["aggregate_id"] != "ord-42" {
+		t.Fatalf("extras = %v", event.Extras)
+	}
+	if len(event.Extras) != 2 {
+		t.Fatalf("expected exactly 2 extras, got %v", event.Extras)
+	}
+}
+
+func TestClaimWithoutExtraColumnsLeavesExtrasNil(t *testing.T) {
+	db := openTestDB(t)
+	store := outbox.NewStore(db, "event_outbox", testStatus)
+	insertEvent(t, db, "plain", testStatus.Pending, nil)
+
+	event, err := store.Claim(context.Background(), time.Now(), time.Minute)
+	if err != nil {
+		t.Fatalf("claim: %v", err)
+	}
+	if event == nil {
+		t.Fatal("expected an event")
+	}
+	if event.Extras != nil {
+		t.Fatalf("Extras must be nil when no extra columns declared, got %v", event.Extras)
+	}
+}
+
+func TestClaimExtraColumnNullReadsAsEmptyString(t *testing.T) {
+	db := openTestDB(t)
+	if err := db.Exec(`ALTER TABLE event_outbox ADD COLUMN nullable_col TEXT NULL`).Error; err != nil {
+		t.Fatalf("add column: %v", err)
+	}
+	store := outbox.NewStore(db, "event_outbox", testStatus, outbox.WithExtraColumns("nullable_col"))
+	id := insertEvent(t, db, "null-extra", testStatus.Pending, nil)
+	if err := db.Exec(`UPDATE event_outbox SET nullable_col = NULL WHERE id = ?`, id).Error; err != nil {
+		t.Fatalf("set null: %v", err)
+	}
+
+	event, err := store.Claim(context.Background(), time.Now(), time.Minute)
+	if err != nil {
+		t.Fatalf("claim: %v", err)
+	}
+	if event == nil {
+		t.Fatal("expected an event")
+	}
+	val, ok := event.Extras["nullable_col"]
+	if !ok {
+		t.Fatal("declared extra column missing from Extras")
+	}
+	if val != "" {
+		t.Fatalf("NULL must read as empty string, got %q", val)
+	}
+}
+
+func TestNewStoreRejectsInvalidExtraColumn(t *testing.T) {
+	db := openTestDB(t)
+	for _, col := range []string{"to pic", "topic;--", "`topic`", "1topic", ""} {
+		if col == "" {
+			// 空字符串被 WithExtraColumns 静默忽略，不应 panic。
+			store := outbox.NewStore(db, "event_outbox", testStatus, outbox.WithExtraColumns(col))
+			if store == nil {
+				t.Fatal("empty extra column must be ignored, not rejected")
+			}
+			continue
+		}
+		func() {
+			defer func() {
+				r := recover()
+				if r == nil {
+					t.Fatalf("extra column %q: expected panic", col)
+				}
+				if !strings.Contains(fmt.Sprint(r), "invalid extra column") {
+					t.Fatalf("extra column %q: unexpected panic %v", col, r)
+				}
+			}()
+			outbox.NewStore(db, "event_outbox", testStatus, outbox.WithExtraColumns(col))
+		}()
+	}
+}

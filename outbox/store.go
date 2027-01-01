@@ -60,11 +60,15 @@ type Status struct {
 type BackoffFunc func(attempts int32) time.Duration
 
 // Event 是一次认领得到的事件。Payload 原样返回，库不反序列化业务结构。
+//
+// Extras 是通过 WithExtraColumns 声明的附加列，key 为列名、value 为列的字符串值
+// （NULL 读作空串）。未声明附加列时 Extras 为 nil。
 type Event struct {
 	ID         int64
 	Payload    []byte
 	Attempts   int32
 	LeaseUntil time.Time
+	Extras     map[string]string
 }
 
 // Store 基于一张业务自建的 outbox 表完成事件认领与租约写回。
@@ -79,6 +83,7 @@ type Store struct {
 	backoff    BackoffFunc
 	errorLimit int
 	lockClause string
+	extras     []string
 }
 
 // StoreOption 配置 Store。
@@ -124,6 +129,23 @@ func WithErrorLimit(n int) StoreOption {
 	}
 }
 
+// WithExtraColumns 声明需要随 Event 原样带出的附加列，例如 topic、aggregate_id。
+//
+// Claim 会在固定列之后读取这些列，按列名放入 Event.Extras。列名受与表名相同的
+// 标识符白名单约束，非法时 NewStore 直接 panic；重复声明同一列时后者覆盖前者。
+//
+// 这是把 topic / 分区键交给业务的推荐方式：它们本来就存在表里，不要靠解析
+// payload 推断。
+func WithExtraColumns(cols ...string) StoreOption {
+	return func(s *Store) {
+		for _, col := range cols {
+			if col != "" {
+				s.extras = append(s.extras, col)
+			}
+		}
+	}
+}
+
 // NewStore 创建事件存储。
 //
 // table 是业务 outbox 表名（不含 schema 前缀，由 DSN 决定）；
@@ -165,9 +187,13 @@ func (s *Store) validateIdentifiers() {
 		{"NextRetryAt", s.cols.NextRetryAt},
 		{"UpdatedAt", s.cols.UpdatedAt},
 	} {
-		name, col := c.name, c.col
+		if !identifierPattern.MatchString(c.col) {
+			panic(fmt.Errorf("outbox: invalid column %s %q", c.name, c.col))
+		}
+	}
+	for _, col := range s.extras {
 		if !identifierPattern.MatchString(col) {
-			panic(fmt.Errorf("outbox: invalid column %s %q", name, col))
+			panic(fmt.Errorf("outbox: invalid extra column %q", col))
 		}
 	}
 }
@@ -196,38 +222,19 @@ func (s *Store) Claim(ctx context.Context, now time.Time, lease time.Duration) (
 	leaseUntil := now.Add(lease).Truncate(time.Second)
 	var claimed *Event
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		var event Event
-		if err := tx.Raw(fmt.Sprintf(`
-			SELECT %s AS id, payload, %s AS attempts, %s AS lease_until
-			FROM %s
-			WHERE %s = ? AND (%s IS NULL OR %s <= ?)
-			ORDER BY %s ASC, %s ASC
-			LIMIT 1
-			%s`,
-			s.cols.ID, s.cols.Attempts, s.cols.NextRetryAt, s.table,
-			s.cols.Status, s.cols.NextRetryAt, s.cols.NextRetryAt,
-			s.cols.NextRetryAt, s.cols.ID, s.lockClause),
-			s.status.Pending, now,
-		).Scan(&event).Error; err != nil {
-			return fmt.Errorf("outbox: select due event: %w", err)
+		// 先找待发行，找不到再找租约已过期的发送中行。拆成两条查询而不是 OR：
+		// OR + ORDER BY 在 MySQL 上会 filesort，拆开后走 (status, next_retry_at, id) 索引。
+		event, err := s.selectDue(tx, s.status.Pending, now, true)
+		if err != nil {
+			return err
 		}
-		if event.ID == 0 {
-			if err := tx.Raw(fmt.Sprintf(`
-				SELECT %s AS id, payload, %s AS attempts, %s AS lease_until
-				FROM %s
-				WHERE %s = ? AND %s <= ?
-				ORDER BY %s ASC, %s ASC
-				LIMIT 1
-				%s`,
-				s.cols.ID, s.cols.Attempts, s.cols.NextRetryAt, s.table,
-				s.cols.Status, s.cols.NextRetryAt,
-				s.cols.NextRetryAt, s.cols.ID, s.lockClause),
-				s.status.Sending, now,
-			).Scan(&event).Error; err != nil {
-				return fmt.Errorf("outbox: select expired event: %w", err)
+		if event == nil {
+			event, err = s.selectDue(tx, s.status.Sending, now, false)
+			if err != nil {
+				return err
 			}
 		}
-		if event.ID == 0 {
+		if event == nil {
 			return nil
 		}
 		if err := tx.Exec(fmt.Sprintf(
@@ -237,13 +244,69 @@ func (s *Store) Claim(ctx context.Context, now time.Time, lease time.Duration) (
 			return fmt.Errorf("outbox: claim event: %w", err)
 		}
 		event.LeaseUntil = leaseUntil
-		claimed = &event
+		claimed = event
 		return nil
 	}, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {
 		return nil, err
 	}
 	return claimed, nil
+}
+
+// selectDue 在事务内锁定并读取一条指定状态的到期事件；没有则返回 (nil, nil)。
+//
+// pending 为 true 时 next_retry_at 允许为 NULL（新写入、尚未投递过的行）。
+// 附加列用 extra_N 做别名，避免与固定列重名或撞上保留字。
+func (s *Store) selectDue(tx *gorm.DB, status int8, now time.Time, pending bool) (*Event, error) {
+	query := fmt.Sprintf("SELECT %s, payload, %s, %s", s.cols.ID, s.cols.Attempts, s.cols.NextRetryAt)
+	for i, col := range s.extras {
+		query += fmt.Sprintf(", %s AS extra_%d", col, i)
+	}
+	query += fmt.Sprintf(" FROM %s WHERE %s = ?", s.table, s.cols.Status)
+	args := []any{status}
+	if pending {
+		query += fmt.Sprintf(" AND (%s IS NULL OR %s <= ?)", s.cols.NextRetryAt, s.cols.NextRetryAt)
+	} else {
+		query += fmt.Sprintf(" AND %s <= ?", s.cols.NextRetryAt)
+	}
+	args = append(args, now)
+	query += fmt.Sprintf(" ORDER BY %s ASC, %s ASC LIMIT 1%s", s.cols.NextRetryAt, s.cols.ID, s.lockClause)
+
+	rows, err := tx.Raw(query, args...).Rows()
+	if err != nil {
+		return nil, fmt.Errorf("outbox: select event: %w", err)
+	}
+	defer rows.Close()
+	if !rows.Next() {
+		if err := rows.Err(); err != nil {
+			return nil, fmt.Errorf("outbox: select event: %w", err)
+		}
+		return nil, nil
+	}
+
+	var (
+		event   Event
+		lease   sql.NullTime
+		targets = make([]any, 0, 4+len(s.extras))
+	)
+	targets = append(targets, &event.ID, &event.Payload, &event.Attempts, &lease)
+	extraVals := make([]sql.NullString, len(s.extras))
+	for i := range s.extras {
+		targets = append(targets, &extraVals[i])
+	}
+	if err := rows.Scan(targets...); err != nil {
+		return nil, fmt.Errorf("outbox: scan event: %w", err)
+	}
+	if lease.Valid {
+		event.LeaseUntil = lease.Time
+	}
+	if len(s.extras) > 0 {
+		event.Extras = make(map[string]string, len(s.extras))
+		for i, col := range s.extras {
+			event.Extras[col] = extraVals[i].String
+		}
+	}
+	return &event, nil
 }
 
 // MarkSent 将当前租约认领的事件标记为已发送。租约已失效时返回 ErrLeaseLost，

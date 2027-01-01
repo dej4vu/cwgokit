@@ -22,7 +22,7 @@ import "errors"
 waker := outbox.NewWaker()
 store := outbox.NewStore(db, "billing_event_outbox", outbox.Status{
     Pending: 0, Sending: 1, Sent: 2, Dead: 3,
-})
+}, outbox.WithExtraColumns("topic", "aggregate_id"))
 const (
     leaseDuration = 30 * time.Second
     maxAttempts   = int32(5)
@@ -37,7 +37,8 @@ scheduler := outbox.NewScheduler(func(ctx context.Context) error {
         if event == nil {
             return nil
         }
-        if err := publish(ctx, event.Payload); err != nil {
+        // topic 与分区键直接从表列读取，不要靠解析 payload 推断。
+        if err := publish(ctx, event.Extras["topic"], event.Extras["aggregate_id"], event.Payload); err != nil {
             // 写回失败原因；ErrLeaseLost 说明已被其他实例接管，放弃本条即可。
             if markErr := store.MarkFailed(ctx, event.ID, event.LeaseUntil, time.Now(), err, maxAttempts); markErr != nil &&
                 !errors.Is(markErr, outbox.ErrLeaseLost) {
@@ -67,6 +68,13 @@ if err == nil {
     waker.Wake() // 事务提交后再唤醒
 }
 ```
+
+### 附加列
+
+一张 outbox 表通常对应多个 topic，投递时需要 `topic` 和分区键。用
+`WithExtraColumns("topic", "aggregate_id")` 声明后，`Claim` 会把这些列原样放进
+`Event.Extras`（key 为列名，`NULL` 读作空串）。列名同样受标识符白名单校验。
+未声明时 `Event.Extras` 为 `nil`。
 
 ## 为什么 ticker 不能去掉
 
