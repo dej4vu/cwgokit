@@ -12,7 +12,8 @@
 |---|---|---|---|
 | 信号 | `Waker` | 无 | 容量 1 的非阻塞唤醒，多次合并为一次 |
 | 调度 | `Scheduler` | 无（不依赖 GORM） | 唤醒 + 兜底轮询驱动 drain，不重入且不丢唤醒 |
-| 存储 | `Store` | GORM / MySQL 8 | `FOR UPDATE SKIP LOCKED` 认领、租约写回 |
+| 契约 | `Store` | 无 | 认领 / 写回接口，业务可实现，也可直接用 `MySQLStore` |
+| 存储 | `MySQLStore` | GORM / MySQL 8 | `Store` 的默认实现：`FOR UPDATE SKIP LOCKED` 认领、租约写回 |
 
 ## 快速开始
 
@@ -20,7 +21,7 @@
 import "errors"
 
 waker := outbox.NewWaker()
-store := outbox.NewStore(db, "billing_event_outbox", outbox.Status{
+store := outbox.NewMySQLStore(db, "billing_event_outbox", outbox.Status{
     Pending: 0, Sending: 1, Sent: 2, Dead: 3,
 }, outbox.WithExtraColumns("topic", "aggregate_id"))
 const (
@@ -97,7 +98,7 @@ drain 执行期间到达的唤醒**不会丢**：`Scheduler` 会把它记为待�
 | 谁 | 负责 |
 |---|---|
 | 业务 | 表结构（含 `idx_status_next_retry`）、事件契约、Publish 实现、`maxAttempts` |
-| `Store` | 认领、租约写回、退避、死信状态 |
+| `MySQLStore` | `Store` 的默认实现：认领、租约写回、退避、死信状态 |
 | `Scheduler` | 何时 drain、防重入、不丢唤醒、停机 |
 | `Waker` | 把「事务已提交」变成一次调度 |
 
@@ -111,9 +112,9 @@ drain 执行期间到达的唤醒**不会丢**：`Scheduler` 会把它记为待�
 
 ## 表结构要求
 
-`Store` 使用以下列（列名可用 `WithColumns` 覆盖，但 `payload` / `last_error` /
+`MySQLStore` 使用以下列（列名可用 `WithColumns` 覆盖，但 `payload` / `last_error` /
 `sent_at` 固定同名）。表名与列名会直接拼进 SQL，因此只允许
-`^[A-Za-z_][A-Za-z0-9_]*$` 的标识符，不合法时 `NewStore` 直接 `panic`——
+`^[A-Za-z_][A-Za-z0-9_]*$` 的标识符，不合法时 `NewMySQLStore` 直接 `panic`——
 不支持带 schema 前缀的表名（由 DSN 决定库），也不为保留字自动加反引号：
 
 | 列 | 类型建议 | 说明 |
@@ -151,9 +152,26 @@ KEY `idx_status_next_retry` (`status`, `next_retry_at`, `id`)
 **至少一次**：`Publish` 成功但 `MarkSent` 前进程退出，租约过期后会被再次投递。
 消费端必须按事件 ID 幂等。
 
+## 自己实现 Store
+
+`Scheduler` 只依赖 `Store` 接口，不依赖 GORM。换数据库、加缓存层、或在测试里
+用内存实现，都只需要实现三个方法：
+
+```go
+type Store interface {
+    Claim(ctx context.Context, now time.Time, lease time.Duration) (*Event, error)
+    MarkSent(ctx context.Context, id int64, leaseUntil, now time.Time) error
+    MarkFailed(ctx context.Context, id int64, leaseUntil, now time.Time, cause error, maxAttempts int32) error
+}
+```
+
+约束只有两条：`Claim` 没有到期事件时返回 `(nil, nil)`；`LeaseUntil` 必须原样传回
+`MarkSent` / `MarkFailed`，租约失效时二者返回 `ErrLeaseLost`。多实例互斥由实现
+自行保证（`MySQLStore` 用 `FOR UPDATE SKIP LOCKED`）。
+
 ## 拿不到 MySQL 时
 
-`Store` 通过 GORM Dialector 识别 SQLite 并去掉行锁子句。SQLite 的写事务是库级
+`MySQLStore` 通过 GORM Dialector 识别 SQLite 并去掉行锁子句。SQLite 的写事务是库级
 串行，状态机语义仍然成立，**仅用于单元测试**；行锁语义请以 MySQL 集成测试为准：
 
 ```bash

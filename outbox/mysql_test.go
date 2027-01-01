@@ -95,7 +95,7 @@ func loadRow(t *testing.T, db *gorm.DB, id int64) outboxRow {
 
 func TestClaimReturnsNilWhenNothingDue(t *testing.T) {
 	db := openTestDB(t)
-	store := outbox.NewStore(db, "event_outbox", testStatus)
+	store := outbox.NewMySQLStore(db, "event_outbox", testStatus)
 
 	future := time.Now().Add(time.Hour).Truncate(time.Second)
 	insertEvent(t, db, "future", testStatus.Pending, &future)
@@ -113,7 +113,7 @@ func TestClaimReturnsNilWhenNothingDue(t *testing.T) {
 
 func TestClaimPendingAndMarkSent(t *testing.T) {
 	db := openTestDB(t)
-	store := outbox.NewStore(db, "event_outbox", testStatus)
+	store := outbox.NewMySQLStore(db, "event_outbox", testStatus)
 	id := insertEvent(t, db, `{"a":1}`, testStatus.Pending, nil)
 
 	now := time.Now().Truncate(time.Second)
@@ -161,7 +161,7 @@ func TestClaimPendingAndMarkSent(t *testing.T) {
 
 func TestClaimOrdersByNextRetryAtThenID(t *testing.T) {
 	db := openTestDB(t)
-	store := outbox.NewStore(db, "event_outbox", testStatus)
+	store := outbox.NewMySQLStore(db, "event_outbox", testStatus)
 	base := time.Now().Truncate(time.Second)
 	later := base.Add(time.Minute)
 	older := base.Add(-time.Minute)
@@ -195,7 +195,7 @@ func TestClaimOrdersByNextRetryAtThenID(t *testing.T) {
 
 func TestClaimReclaimsExpiredLease(t *testing.T) {
 	db := openTestDB(t)
-	store := outbox.NewStore(db, "event_outbox", testStatus)
+	store := outbox.NewMySQLStore(db, "event_outbox", testStatus)
 	id := insertEvent(t, db, "stuck", testStatus.Pending, nil)
 
 	t0 := time.Now().Add(-2 * time.Minute).Truncate(time.Second)
@@ -234,7 +234,7 @@ func TestClaimReclaimsExpiredLease(t *testing.T) {
 
 func TestMarkFailedBacksOffThenDead(t *testing.T) {
 	db := openTestDB(t)
-	store := outbox.NewStore(db, "event_outbox", testStatus)
+	store := outbox.NewMySQLStore(db, "event_outbox", testStatus)
 	id := insertEvent(t, db, "flaky", testStatus.Pending, nil)
 
 	ctx := context.Background()
@@ -299,7 +299,7 @@ func TestMarkFailedBacksOffThenDead(t *testing.T) {
 
 func TestMarkFailedTruncatesErrorByRune(t *testing.T) {
 	db := openTestDB(t)
-	store := outbox.NewStore(db, "event_outbox", testStatus, outbox.WithErrorLimit(5))
+	store := outbox.NewMySQLStore(db, "event_outbox", testStatus, outbox.WithErrorLimit(5))
 	id := insertEvent(t, db, "long", testStatus.Pending, nil)
 
 	ctx := context.Background()
@@ -320,7 +320,7 @@ func TestMarkFailedTruncatesErrorByRune(t *testing.T) {
 
 func TestMarkFailedUnknownID(t *testing.T) {
 	db := openTestDB(t)
-	store := outbox.NewStore(db, "event_outbox", testStatus)
+	store := outbox.NewMySQLStore(db, "event_outbox", testStatus)
 	err := store.MarkFailed(context.Background(), 9999, time.Now(), time.Now(), errors.New("x"), 3)
 	if !errors.Is(err, outbox.ErrLeaseLost) {
 		t.Fatalf("MarkFailed on missing row = %v, want ErrLeaseLost", err)
@@ -329,7 +329,7 @@ func TestMarkFailedUnknownID(t *testing.T) {
 
 func TestMarkSentUnknownID(t *testing.T) {
 	db := openTestDB(t)
-	store := outbox.NewStore(db, "event_outbox", testStatus)
+	store := outbox.NewMySQLStore(db, "event_outbox", testStatus)
 	err := store.MarkSent(context.Background(), 9999, time.Now(), time.Now())
 	if !errors.Is(err, outbox.ErrLeaseLost) {
 		t.Fatalf("MarkSent on missing row = %v, want ErrLeaseLost", err)
@@ -341,7 +341,7 @@ func TestWithColumns(t *testing.T) {
 	if err := db.Exec(`ALTER TABLE event_outbox RENAME COLUMN next_retry_at TO retry_at`).Error; err != nil {
 		t.Fatalf("rename: %v", err)
 	}
-	store := outbox.NewStore(db, "event_outbox", testStatus, outbox.WithColumns(outbox.Columns{
+	store := outbox.NewMySQLStore(db, "event_outbox", testStatus, outbox.WithColumns(outbox.Columns{
 		NextRetryAt: "retry_at",
 	}))
 	id := insertEventAt(t, db, "retry_at", "renamed", testStatus.Pending, nil)
@@ -362,7 +362,7 @@ func TestWithColumns(t *testing.T) {
 func TestWithBackoff(t *testing.T) {
 	db := openTestDB(t)
 	var seen []int32
-	store := outbox.NewStore(db, "event_outbox", testStatus, outbox.WithBackoff(func(attempts int32) time.Duration {
+	store := outbox.NewMySQLStore(db, "event_outbox", testStatus, outbox.WithBackoff(func(attempts int32) time.Duration {
 		seen = append(seen, attempts)
 		return 7 * time.Minute
 	}))
@@ -386,11 +386,11 @@ func TestWithBackoff(t *testing.T) {
 	}
 }
 
-func TestNewStoreAcceptsValidIdentifiers(t *testing.T) {
+func TestNewMySQLStoreAcceptsValidIdentifiers(t *testing.T) {
 	db := openTestDB(t)
 	// 刻意不触库：只验证构造期校验通过。
 	for _, table := range []string{"event_outbox", "_t", "T1", "a_b_c9"} {
-		store := outbox.NewStore(db, table, testStatus, outbox.WithColumns(outbox.Columns{
+		store := outbox.NewMySQLStore(db, table, testStatus, outbox.WithColumns(outbox.Columns{
 			ID:          "id",
 			Status:      "state",
 			Attempts:    "tries",
@@ -403,7 +403,7 @@ func TestNewStoreAcceptsValidIdentifiers(t *testing.T) {
 	}
 }
 
-func TestNewStoreRejectsInvalidIdentifiers(t *testing.T) {
+func TestNewMySQLStoreRejectsInvalidIdentifiers(t *testing.T) {
 	db := openTestDB(t)
 	badTables := []string{
 		"",
@@ -426,12 +426,12 @@ func TestNewStoreRejectsInvalidIdentifiers(t *testing.T) {
 					t.Fatalf("table %q: unexpected panic %v", table, r)
 				}
 			}()
-			outbox.NewStore(db, table, testStatus)
+			outbox.NewMySQLStore(db, table, testStatus)
 		}()
 	}
 }
 
-func TestNewStoreRejectsInvalidColumns(t *testing.T) {
+func TestNewMySQLStoreRejectsInvalidColumns(t *testing.T) {
 	db := openTestDB(t)
 	cases := []struct {
 		name string
@@ -454,15 +454,15 @@ func TestNewStoreRejectsInvalidColumns(t *testing.T) {
 					t.Fatalf("%s: unexpected panic %v", c.name, r)
 				}
 			}()
-			outbox.NewStore(db, "event_outbox", testStatus, outbox.WithColumns(c.cols))
+			outbox.NewMySQLStore(db, "event_outbox", testStatus, outbox.WithColumns(c.cols))
 		}()
 	}
 }
 
-func TestNewStoreEmptyColumnsKeepDefaults(t *testing.T) {
+func TestNewMySQLStoreEmptyColumnsKeepDefaults(t *testing.T) {
 	db := openTestDB(t)
 	// WithColumns 传零值：所有空字段应保持默认列名，构造成功且可用。
-	store := outbox.NewStore(db, "event_outbox", testStatus, outbox.WithColumns(outbox.Columns{}))
+	store := outbox.NewMySQLStore(db, "event_outbox", testStatus, outbox.WithColumns(outbox.Columns{}))
 	id := insertEvent(t, db, "defaults", testStatus.Pending, nil)
 	now := time.Now().Truncate(time.Second)
 	event, err := store.Claim(context.Background(), now, time.Minute)
@@ -479,7 +479,7 @@ func TestClaimReturnsExtraColumns(t *testing.T) {
 	if err := db.Exec(`ALTER TABLE event_outbox ADD COLUMN aggregate_id TEXT NOT NULL DEFAULT ''`).Error; err != nil {
 		t.Fatalf("add column: %v", err)
 	}
-	store := outbox.NewStore(db, "event_outbox", testStatus,
+	store := outbox.NewMySQLStore(db, "event_outbox", testStatus,
 		outbox.WithExtraColumns("topic", "aggregate_id"))
 
 	now := time.Now().Truncate(time.Second)
@@ -507,7 +507,7 @@ func TestClaimReturnsExtraColumns(t *testing.T) {
 
 func TestClaimWithoutExtraColumnsLeavesExtrasNil(t *testing.T) {
 	db := openTestDB(t)
-	store := outbox.NewStore(db, "event_outbox", testStatus)
+	store := outbox.NewMySQLStore(db, "event_outbox", testStatus)
 	insertEvent(t, db, "plain", testStatus.Pending, nil)
 
 	event, err := store.Claim(context.Background(), time.Now(), time.Minute)
@@ -527,7 +527,7 @@ func TestClaimExtraColumnNullReadsAsEmptyString(t *testing.T) {
 	if err := db.Exec(`ALTER TABLE event_outbox ADD COLUMN nullable_col TEXT NULL`).Error; err != nil {
 		t.Fatalf("add column: %v", err)
 	}
-	store := outbox.NewStore(db, "event_outbox", testStatus, outbox.WithExtraColumns("nullable_col"))
+	store := outbox.NewMySQLStore(db, "event_outbox", testStatus, outbox.WithExtraColumns("nullable_col"))
 	id := insertEvent(t, db, "null-extra", testStatus.Pending, nil)
 	if err := db.Exec(`UPDATE event_outbox SET nullable_col = NULL WHERE id = ?`, id).Error; err != nil {
 		t.Fatalf("set null: %v", err)
@@ -549,12 +549,12 @@ func TestClaimExtraColumnNullReadsAsEmptyString(t *testing.T) {
 	}
 }
 
-func TestNewStoreRejectsInvalidExtraColumn(t *testing.T) {
+func TestNewMySQLStoreRejectsInvalidExtraColumn(t *testing.T) {
 	db := openTestDB(t)
 	for _, col := range []string{"to pic", "topic;--", "`topic`", "1topic", ""} {
 		if col == "" {
 			// 空字符串被 WithExtraColumns 静默忽略，不应 panic。
-			store := outbox.NewStore(db, "event_outbox", testStatus, outbox.WithExtraColumns(col))
+			store := outbox.NewMySQLStore(db, "event_outbox", testStatus, outbox.WithExtraColumns(col))
 			if store == nil {
 				t.Fatal("empty extra column must be ignored, not rejected")
 			}
@@ -570,7 +570,7 @@ func TestNewStoreRejectsInvalidExtraColumn(t *testing.T) {
 					t.Fatalf("extra column %q: unexpected panic %v", col, r)
 				}
 			}()
-			outbox.NewStore(db, "event_outbox", testStatus, outbox.WithExtraColumns(col))
+			outbox.NewMySQLStore(db, "event_outbox", testStatus, outbox.WithExtraColumns(col))
 		}()
 	}
 }

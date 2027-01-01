@@ -93,7 +93,7 @@ func insertMySQLEvent(t *testing.T, db *gorm.DB, payload string, status int8, ne
 // TestMySQLClaimReturnsExtraColumns 验证附加列随 Event 带回（topic / 分区键）。
 func TestMySQLClaimReturnsExtraColumns(t *testing.T) {
 	db := openMySQL(t)
-	store := outbox.NewStore(db, "event_outbox_it", outbox.Status{Pending: 0, Sending: 1, Sent: 2, Dead: 3},
+	store := outbox.NewMySQLStore(db, "event_outbox_it", outbox.Status{Pending: 0, Sending: 1, Sent: 2, Dead: 3},
 		outbox.WithExtraColumns("topic", "aggregate_id"))
 
 	now := time.Now().Truncate(time.Second)
@@ -126,7 +126,7 @@ func TestMySQLClaimReturnsExtraColumns(t *testing.T) {
 // SKIP LOCKED 立即返回而不是阻塞，且不会拿到同一行。
 func TestMySQLClaimSkipLockedIsExclusive(t *testing.T) {
 	db := openMySQL(t)
-	store := outbox.NewStore(db, "event_outbox_it", outbox.Status{Pending: 0, Sending: 1, Sent: 2, Dead: 3})
+	store := outbox.NewMySQLStore(db, "event_outbox_it", outbox.Status{Pending: 0, Sending: 1, Sent: 2, Dead: 3})
 	id := insertMySQLEvent(t, db, "locked", 0, nil)
 
 	// 连接 A：手工开启事务并锁住该行，模拟另一个实例正在认领但尚未提交。
@@ -187,7 +187,7 @@ func TestMySQLClaimSkipLockedIsExclusive(t *testing.T) {
 // TestMySQLConcurrentClaimOnlyOneWins 两连接并发认领同一行，恰好一个成功。
 func TestMySQLConcurrentClaimOnlyOneWins(t *testing.T) {
 	db := openMySQL(t)
-	store := outbox.NewStore(db, "event_outbox_it", outbox.Status{Pending: 0, Sending: 1, Sent: 2, Dead: 3})
+	store := outbox.NewMySQLStore(db, "event_outbox_it", outbox.Status{Pending: 0, Sending: 1, Sent: 2, Dead: 3})
 	id := insertMySQLEvent(t, db, "race", 0, nil)
 
 	const workers = 8
@@ -233,7 +233,7 @@ func TestMySQLConcurrentClaimOnlyOneWins(t *testing.T) {
 // TestMySQLLeaseExpiryAndStaleWrite 租约过期可被重新认领，旧租约的写回被拒绝。
 func TestMySQLLeaseExpiryAndStaleWrite(t *testing.T) {
 	db := openMySQL(t)
-	store := outbox.NewStore(db, "event_outbox_it", outbox.Status{Pending: 0, Sending: 1, Sent: 2, Dead: 3})
+	store := outbox.NewMySQLStore(db, "event_outbox_it", outbox.Status{Pending: 0, Sending: 1, Sent: 2, Dead: 3})
 	id := insertMySQLEvent(t, db, "stale", 0, nil)
 
 	now := time.Now().Truncate(time.Second)
