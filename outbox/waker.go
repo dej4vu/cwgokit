@@ -1,9 +1,10 @@
 // Package outbox 提供事务性 outbox（Transactional Outbox）的通用调度与认领封装。
 //
-// 包内分三层，由外到内，每层可以单独使用：
+// 包内分层由外到内，每层可以单独使用：
 //
 //   - Waker：零依赖的唤醒信号，多次唤醒合并为一次；
 //   - Scheduler：按「唤醒 + 兜底轮询」驱动业务 drain，并保证 drain 不重入；
+//   - Relay：组合 Store 与业务 PublishFunc，统一投递、写回和失败处理；
 //   - Store：基于 GORM / MySQL 8 的事件认领与租约写回（FOR UPDATE SKIP LOCKED）。
 //
 // 本包不定义 topic、消息结构、状态枚举值与表 DDL，这些由业务侧提供。

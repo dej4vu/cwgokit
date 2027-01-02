@@ -3,6 +3,7 @@ package outbox
 import (
 	"context"
 	"errors"
+	"runtime/debug"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -43,6 +44,14 @@ func WithDrainTimeout(d time.Duration) Option {
 	}
 }
 
+type schedulerState uint8
+
+const (
+	schedulerIdle schedulerState = iota
+	schedulerRunning
+	schedulerStopping
+)
+
 // Scheduler 按「唤醒信号 + 兜底轮询」驱动业务 drain。
 //
 // 调度器自身不认识数据库，只负责：收到信号立即 drain、按固定间隔兜底 drain、
@@ -57,10 +66,13 @@ type Scheduler struct {
 
 	running atomic.Bool
 	pending atomic.Bool
+	rerun   chan struct{}
 
-	mu     sync.Mutex
-	cancel context.CancelFunc
-	done   chan struct{}
+	mu         sync.Mutex
+	state      schedulerState
+	generation uint64
+	cancel     context.CancelFunc
+	done       chan struct{}
 }
 
 // NewScheduler 创建调度器。
@@ -73,6 +85,7 @@ func NewScheduler(drain DrainFunc, wake <-chan struct{}, opts ...Option) *Schedu
 		drain:    drain,
 		wake:     wake,
 		interval: DefaultInterval,
+		rerun:    make(chan struct{}, 1),
 	}
 	for _, opt := range opts {
 		if opt != nil {
@@ -82,41 +95,74 @@ func NewScheduler(drain DrainFunc, wake <-chan struct{}, opts ...Option) *Schedu
 	return s
 }
 
-// Start 启动调度循环，立即返回。重复调用只有第一次生效。
+// Start 启动调度循环，立即返回。只有 idle 状态生效，running 或 stopping
+// 期间重复调用会被忽略。
 //
 // ctx 结束时循环退出；通过 Stop 可以提前停止。drain 返回的错误只记日志。
 func (s *Scheduler) Start(ctx context.Context) {
 	s.mu.Lock()
-	if s.cancel != nil {
+	if s.state != schedulerIdle {
 		s.mu.Unlock()
 		return
 	}
+	s.generation++
+	generation := s.generation
 	runCtx, cancel := context.WithCancel(ctx)
-	s.cancel = cancel
 	done := make(chan struct{})
+	s.state = schedulerRunning
+	s.cancel = cancel
 	s.done = done
+	select {
+	case <-s.rerun:
+	default:
+	}
 	s.mu.Unlock()
 
 	gopool.CtxGo(runCtx, func() {
-		defer close(done)
+		defer s.finish(generation, cancel, done)
 		// 启动即扫一轮：进程重启后，上次崩溃时遗留的待发事件不必等到第一个 ticker。
 		s.run(runCtx)
 		s.loop(runCtx)
 	})
 }
 
+func (s *Scheduler) finish(generation uint64, cancel context.CancelFunc, done chan struct{}) {
+	cancel()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.generation == generation && s.done == done {
+		s.state = schedulerIdle
+		s.cancel = nil
+		s.done = nil
+	}
+	close(done)
+}
+
 func (s *Scheduler) loop(ctx context.Context) {
 	ticker := time.NewTicker(s.interval)
 	defer ticker.Stop()
 	for {
+		if ctx.Err() != nil {
+			return
+		}
 		select {
 		case <-ctx.Done():
 			return
 		case <-s.wakeOrDone(ctx):
 			s.run(ctx)
+		case <-s.rerun:
+			s.run(ctx)
 		case <-ticker.C:
 			s.run(ctx)
 		}
+	}
+}
+
+// requestRun 合并触发一次内部续跑；实际执行仍由 loop 串行派发。
+func (s *Scheduler) requestRun() {
+	select {
+	case s.rerun <- struct{}{}:
+	default:
 	}
 }
 
@@ -139,6 +185,9 @@ func (s *Scheduler) wakeOrDone(ctx context.Context) <-chan struct{} {
 // 补跑语义用显式的 pending 标记实现，不依赖「run 同步执行、未消费的信号
 // 留在 waker channel 里」这类隐含前提；将来 run 改为异步派发也不会丢唤醒。
 func (s *Scheduler) run(ctx context.Context) {
+	if ctx.Err() != nil {
+		return
+	}
 	if !s.running.CompareAndSwap(false, true) {
 		s.pending.Store(true)
 		logx.CtxDebugf(ctx, "[outbox] previous drain still running, will rerun after it finishes")
@@ -161,6 +210,11 @@ func (s *Scheduler) drainOnce(ctx context.Context) {
 		runCtx, cancel = context.WithTimeout(ctx, s.drainTimeout)
 	}
 	defer cancel()
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			logx.CtxErrorf(ctx, "[outbox] drain panic: %v\n%s", recovered, debug.Stack())
+		}
+	}()
 	if err := s.drain(runCtx); err != nil && !isContextDone(ctx, err) {
 		logx.CtxErrorf(ctx, "[outbox] drain failed: %v", err)
 	}
@@ -174,8 +228,12 @@ func isContextDone(ctx context.Context, err error) bool {
 // ctx 超时则返回 ctx.Err()，此时循环仍会在 ctx 结束后自行退出。
 func (s *Scheduler) Stop(ctx context.Context) error {
 	s.mu.Lock()
+	if s.state == schedulerIdle {
+		s.mu.Unlock()
+		return nil
+	}
+	s.state = schedulerStopping
 	cancel, done := s.cancel, s.done
-	s.cancel, s.done = nil, nil
 	s.mu.Unlock()
 	if cancel == nil {
 		return nil

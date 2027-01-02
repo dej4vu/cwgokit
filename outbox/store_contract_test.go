@@ -103,7 +103,8 @@ func assertStore[T outbox.Store]() {}
 // 调用方拿到的是接口，不会被 GORM 实现的具体类型绑死。
 func TestNewMySQLStoreReturnsStoreInterface(t *testing.T) {
 	assertStore[outbox.Store]()
-	store := outbox.NewMySQLStore(nil, "event_outbox", outbox.Status{
+	db := openTestDB(t)
+	store := outbox.NewMySQLStore(db, "event_outbox", outbox.Status{
 		Pending: 0, Sending: 1, Sent: 2, Dead: 3,
 	})
 	if store == nil {

@@ -574,3 +574,66 @@ func TestNewMySQLStoreRejectsInvalidExtraColumn(t *testing.T) {
 		}()
 	}
 }
+
+func TestNewMySQLStoreRejectsNilDB(t *testing.T) {
+	defer func() {
+		if recover() == nil {
+			t.Fatal("expected panic for nil db")
+		}
+	}()
+	outbox.NewMySQLStore(nil, "event_outbox", testStatus)
+}
+
+func TestNewMySQLStoreRejectsSingleClaimReclaimInterval(t *testing.T) {
+	db := openTestDB(t)
+	defer func() {
+		if recover() == nil {
+			t.Fatal("expected panic for reclaim interval 1")
+		}
+	}()
+	outbox.NewMySQLStore(db, "event_outbox", testStatus, outbox.WithReclaimEvery(1))
+}
+
+func TestClaimRejectsLeaseShorterThanOneSecond(t *testing.T) {
+	db := openTestDB(t)
+	store := outbox.NewMySQLStore(db, "event_outbox", testStatus)
+	_, err := store.Claim(context.Background(), time.Now(), 999*time.Millisecond)
+	if err == nil || !strings.Contains(err.Error(), "at least 1s") {
+		t.Fatalf("Claim lease error = %v, want explicit minimum lease error", err)
+	}
+}
+
+func TestClaimRotatesExpiredSendingWithDuePending(t *testing.T) {
+	db := openTestDB(t)
+	now := time.Now().Truncate(time.Second)
+	expiredAt := now.Add(-time.Minute)
+	expiredID := insertEvent(t, db, "expired", testStatus.Sending, &expiredAt)
+	pending1 := insertEvent(t, db, "pending-1", testStatus.Pending, nil)
+	pending2 := insertEvent(t, db, "pending-2", testStatus.Pending, nil)
+	store := outbox.NewMySQLStore(
+		db, "event_outbox", testStatus,
+		outbox.WithReclaimEvery(2),
+	)
+
+	first, err := store.Claim(context.Background(), now, time.Minute)
+	if err != nil {
+		t.Fatalf("first claim: %v", err)
+	}
+	if first == nil || first.ID != pending1 {
+		t.Fatalf("first claim = %+v, want pending %d", first, pending1)
+	}
+	second, err := store.Claim(context.Background(), now, time.Minute)
+	if err != nil {
+		t.Fatalf("second claim: %v", err)
+	}
+	if second == nil || second.ID != expiredID {
+		t.Fatalf("second claim = %+v, want expired sending %d", second, expiredID)
+	}
+	third, err := store.Claim(context.Background(), now, time.Minute)
+	if err != nil {
+		t.Fatalf("third claim: %v", err)
+	}
+	if third == nil || third.ID != pending2 {
+		t.Fatalf("third claim = %+v, want remaining pending %d", third, pending2)
+	}
+}

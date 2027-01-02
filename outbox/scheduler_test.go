@@ -18,14 +18,45 @@ import (
 // 其余方法不要被触达：嵌入的 logx.Logger 为 nil，调到即 panic，可作为意外路径的哨兵。
 type captureLogger struct {
 	logx.Logger
-	errs []string
+	mu       sync.Mutex
+	errs     []string
+	warnings []string
 }
 
 func (l *captureLogger) CtxErrorf(_ context.Context, format string, args ...any) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
 	l.errs = append(l.errs, fmt.Sprintf(format, args...))
 }
 
+func (l *captureLogger) CtxWarnf(_ context.Context, format string, args ...any) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.warnings = append(l.warnings, fmt.Sprintf(format, args...))
+}
+
 func (l *captureLogger) CtxDebugf(_ context.Context, _ string, _ ...any) {}
+
+func (l *captureLogger) errorLogs() []string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return append([]string(nil), l.errs...)
+}
+
+func (l *captureLogger) warningLogs() []string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return append([]string(nil), l.warnings...)
+}
+
+func captureOutboxLogs(t *testing.T) *captureLogger {
+	t.Helper()
+	previous := logx.DefaultLogger
+	capture := &captureLogger{}
+	logx.SetDefault(capture)
+	t.Cleanup(func() { logx.SetDefault(previous) })
+	return capture
+}
 
 func waitFor(t *testing.T, what string, cond func() bool) {
 	t.Helper()
@@ -355,6 +386,146 @@ func TestSchedulerRestartAfterStop(t *testing.T) {
 	waitFor(t, "restart initial drain", func() bool { return calls.Load() > before })
 	if err := s.Stop(ctx); err != nil {
 		t.Fatalf("Stop after restart: %v", err)
+	}
+}
+
+func TestSchedulerStopTimeoutPreventsConcurrentRestart(t *testing.T) {
+	var (
+		started  = make(chan struct{}, 2)
+		release  = make(chan struct{})
+		finished atomic.Int32
+	)
+	s := outbox.NewScheduler(func(ctx context.Context) error {
+		started <- struct{}{}
+		<-release
+		finished.Add(1)
+		return nil
+	}, nil, outbox.WithInterval(time.Hour))
+	s.Start(context.Background())
+	<-started
+
+	stopCtx, stopCancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer stopCancel()
+	if err := s.Stop(stopCtx); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("first Stop = %v, want deadline exceeded", err)
+	}
+
+	s.Start(context.Background())
+	close(release)
+	waitFor(t, "old scheduler loop to exit", func() bool { return finished.Load() == 1 })
+	time.Sleep(50 * time.Millisecond)
+	select {
+	case <-started:
+		t.Fatal("Start during stopping launched a second scheduler loop")
+	default:
+	}
+
+	waitCtx, waitCancel := context.WithTimeout(context.Background(), time.Second)
+	defer waitCancel()
+	if err := s.Stop(waitCtx); err != nil {
+		t.Fatalf("Stop after old loop exited: %v", err)
+	}
+
+	s.Start(context.Background())
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("scheduler did not restart after stopping completed")
+	}
+	stopCtx, stopCancel = context.WithTimeout(context.Background(), time.Second)
+	defer stopCancel()
+	if err := s.Stop(stopCtx); err != nil {
+		t.Fatalf("final Stop: %v", err)
+	}
+}
+
+func TestSchedulerConcurrentStopWaitsForSameRun(t *testing.T) {
+	started := make(chan struct{})
+	release := make(chan struct{})
+	s := outbox.NewScheduler(func(ctx context.Context) error {
+		close(started)
+		<-release
+		return nil
+	}, nil, outbox.WithInterval(time.Hour))
+	s.Start(context.Background())
+	<-started
+
+	const stoppers = 4
+	results := make(chan error, stoppers)
+	for range stoppers {
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+			defer cancel()
+			results <- s.Stop(ctx)
+		}()
+	}
+	time.Sleep(30 * time.Millisecond)
+	select {
+	case err := <-results:
+		t.Fatalf("Stop returned before drain exited: %v", err)
+	default:
+	}
+	close(release)
+	for range stoppers {
+		select {
+		case err := <-results:
+			if err != nil {
+				t.Fatalf("concurrent Stop: %v", err)
+			}
+		case <-time.After(time.Second):
+			t.Fatal("concurrent Stop did not return")
+		}
+	}
+}
+
+func TestSchedulerCleansUpAfterParentContextCancellation(t *testing.T) {
+	var calls atomic.Int32
+	s := outbox.NewScheduler(func(ctx context.Context) error {
+		calls.Add(1)
+		return nil
+	}, nil, outbox.WithInterval(time.Hour))
+	parent, cancel := context.WithCancel(context.Background())
+	s.Start(parent)
+	waitFor(t, "initial drain", func() bool { return calls.Load() == 1 })
+	cancel()
+
+	waitFor(t, "scheduler cleanup after cancel", func() bool {
+		s.Start(context.Background())
+		return calls.Load() >= 2
+	})
+	stopCtx, stopCancel := context.WithTimeout(context.Background(), time.Second)
+	defer stopCancel()
+	if err := s.Stop(stopCtx); err != nil {
+		t.Fatalf("Stop restarted scheduler: %v", err)
+	}
+}
+
+func TestSchedulerRecoversDrainPanicAndKeepsRunning(t *testing.T) {
+	logs := captureOutboxLogs(t)
+	w := outbox.NewWaker()
+	var calls atomic.Int32
+	s := outbox.NewScheduler(func(ctx context.Context) error {
+		if calls.Add(1) == 1 {
+			panic("drain panic probe")
+		}
+		return nil
+	}, w.C(), outbox.WithInterval(time.Hour))
+	s.Start(context.Background())
+	waitFor(t, "panic log", func() bool {
+		for _, line := range logs.errorLogs() {
+			if strings.Contains(line, "drain panic probe") && strings.Contains(line, "goroutine") {
+				return true
+			}
+		}
+		return false
+	})
+	w.Wake()
+	waitFor(t, "drain after recovered panic", func() bool { return calls.Load() >= 2 })
+
+	stopCtx, stopCancel := context.WithTimeout(context.Background(), time.Second)
+	defer stopCancel()
+	if err := s.Stop(stopCtx); err != nil {
+		t.Fatalf("Stop after panic recovery: %v", err)
 	}
 }
 

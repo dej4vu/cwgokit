@@ -26,6 +26,52 @@ func TestDefaultBackoff(t *testing.T) {
 	}
 }
 
+func TestExponentialBackoffWithJitter(t *testing.T) {
+	backoff := ExponentialBackoffWithJitter(10*time.Second, time.Minute)
+	cases := []struct {
+		attempts int32
+		full     time.Duration
+	}{
+		{attempts: -1, full: 10 * time.Second},
+		{attempts: 1, full: 10 * time.Second},
+		{attempts: 2, full: 20 * time.Second},
+		{attempts: 3, full: 40 * time.Second},
+		{attempts: 4, full: time.Minute},
+		{attempts: 30, full: time.Minute},
+	}
+	for _, c := range cases {
+		for range 20 {
+			got := backoff(c.attempts)
+			if got < c.full/2 || got > c.full {
+				t.Fatalf(
+					"backoff(%d) = %s, want within [%s, %s]",
+					c.attempts, got, c.full/2, c.full,
+				)
+			}
+		}
+	}
+}
+
+func TestExponentialBackoffWithJitterRejectsInvalidBounds(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		base, max time.Duration
+	}{
+		{name: "zero base", base: 0, max: time.Second},
+		{name: "negative base", base: -time.Second, max: time.Second},
+		{name: "max below base", base: time.Second, max: time.Millisecond},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			defer func() {
+				if recover() == nil {
+					t.Fatal("expected panic")
+				}
+			}()
+			ExponentialBackoffWithJitter(tc.base, tc.max)
+		})
+	}
+}
+
 func TestTruncateRunes(t *testing.T) {
 	if got := truncateRunes("abcdef", 3); got != "abc" {
 		t.Errorf("truncateRunes ascii = %q", got)

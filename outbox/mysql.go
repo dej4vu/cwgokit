@@ -4,7 +4,9 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"math/rand/v2"
 	"regexp"
+	"sync/atomic"
 	"time"
 
 	"gorm.io/gorm"
@@ -12,6 +14,8 @@ import (
 
 // errorLimit 是 last_error 的默认截断长度（按 rune 计）。
 const errorLimit = 1024
+
+const defaultReclaimEvery = 16
 
 // identifierPattern 约束表名与列名。它们来自构造参数并直接拼进 SQL，
 // 只允许字母、数字、下划线且不以数字开头；不做转义，不合法直接拒绝。
@@ -46,16 +50,18 @@ func DefaultColumns() Columns {
 // MySQLStore 基于一张业务自建的 outbox 表完成事件认领与租约写回，实现 Store。
 //
 // 多实例并发认领由 FOR UPDATE SKIP LOCKED 互斥；实例崩溃后租约过期的
-// 发送中行会被重新认领。只提供单条认领与写回，投递循环由业务实现。
+// 发送中行会被重新认领。只提供单条认领与写回，可由 Relay 驱动。
 type MySQLStore struct {
-	db         *gorm.DB
-	table      string
-	cols       Columns
-	status     Status
-	backoff    BackoffFunc
-	errorLimit int
-	lockClause string
-	extras     []string
+	db           *gorm.DB
+	table        string
+	cols         Columns
+	status       Status
+	backoff      BackoffFunc
+	errorLimit   int
+	lockClause   string
+	extras       []string
+	reclaimEvery uint64
+	claimSeq     atomic.Uint64
 }
 
 // StoreOption 配置 Store。
@@ -101,6 +107,18 @@ func WithErrorLimit(n int) StoreOption {
 	}
 }
 
+// WithReclaimEvery 设置每 N 次 Claim 优先检查一次过期 Sending 的轮转周期。
+//
+// 默认每 16 次优先检查一次；其余 Claim 仍优先认领 Pending。N 必须大于 1，
+// 避免持续有积压时任一状态被永久饿死；非正值保持默认值。
+func WithReclaimEvery(n int) StoreOption {
+	return func(s *MySQLStore) {
+		if n > 0 {
+			s.reclaimEvery = uint64(n)
+		}
+	}
+}
+
 // WithExtraColumns 声明需要随 Event 原样带出的附加列，例如 topic、aggregate_id。
 //
 // Claim 会在固定列之后读取这些列，按列名放入 Event.Extras。列名受与表名相同的
@@ -126,14 +144,18 @@ func WithExtraColumns(cols ...string) StoreOption {
 // table 是业务 outbox 表名（不含 schema 前缀，由 DSN 决定）；
 // status 由业务传入。表结构与索引要求见 outbox/README.md。
 func NewMySQLStore(db *gorm.DB, table string, status Status, opts ...StoreOption) Store {
+	if db == nil {
+		panic("outbox: mysql store db must not be nil")
+	}
 	s := &MySQLStore{
-		db:         db,
-		table:      table,
-		cols:       DefaultColumns(),
-		status:     status,
-		backoff:    defaultBackoff,
-		errorLimit: errorLimit,
-		lockClause: " FOR UPDATE SKIP LOCKED",
+		db:           db,
+		table:        table,
+		cols:         DefaultColumns(),
+		status:       status,
+		backoff:      defaultBackoff,
+		errorLimit:   errorLimit,
+		lockClause:   " FOR UPDATE SKIP LOCKED",
+		reclaimEvery: defaultReclaimEvery,
 	}
 	// SQLite 不支持行锁子句；它的写事务本身是库级串行，状态机语义仍然成立，
 	// 仅用于单元测试。生产环境请使用 MySQL 8。
@@ -144,6 +166,9 @@ func NewMySQLStore(db *gorm.DB, table string, status Status, opts ...StoreOption
 		if opt != nil {
 			opt(s)
 		}
+	}
+	if s.reclaimEvery < 2 {
+		panic(fmt.Errorf("outbox: reclaim interval must be greater than 1, got %d", s.reclaimEvery))
 	}
 	s.validateIdentifiers()
 	return s
@@ -185,29 +210,61 @@ func defaultBackoff(attempts int32) time.Duration {
 	return delay
 }
 
+// ExponentialBackoffWithJitter 构造带等量抖动的指数退避。
+//
+// 第 1 次失败使用 base，之后每次翻倍并封顶 max；最终等待时间在计算值的一半
+// 到计算值之间随机分布，用于错开大量同时失败事件的重试。base 非正或 max
+// 小于 base 时直接 panic。返回值可通过 WithBackoff 注入 MySQLStore。
+func ExponentialBackoffWithJitter(base, maxDelay time.Duration) BackoffFunc {
+	if base <= 0 {
+		panic(fmt.Errorf("outbox: base backoff must be positive, got %s", base))
+	}
+	if maxDelay < base {
+		panic(fmt.Errorf("outbox: max backoff %s must not be less than base %s", maxDelay, base))
+	}
+	return func(attempts int32) time.Duration {
+		delay := base
+		for remaining := max(attempts-1, 0); remaining > 0 && delay < maxDelay; remaining-- {
+			if delay > maxDelay/2 {
+				delay = maxDelay
+				break
+			}
+			delay *= 2
+		}
+		if delay > maxDelay {
+			delay = maxDelay
+		}
+		if delay <= time.Nanosecond {
+			return delay
+		}
+		half := delay / 2
+		span := delay - half
+		// #nosec G404 -- retry jitter does not need a cryptographic RNG
+		return half + time.Duration(rand.Int64N(int64(span)+1))
+	}
+}
+
 // Claim 认领一条到期事件：事务内锁行并置为发送中，next_retry_at 写入本次租约到期时间。
 //
-// 认领顺序为 next_retry_at ASC, id ASC；先找待发行，找不到再找租约已过期的发送中行。
-// 没有到期事件时返回 (nil, nil)。leaseUntil 会截断到秒，与 DATETIME 列精度一致。
+// 认领顺序为 next_retry_at ASC, id ASC。默认优先待发行，每 reclaimEvery 次
+// 优先检查一次租约已过期的发送中行；首选状态没有事件时再查另一状态。
+// 没有到期事件时返回 (nil, nil)。lease 必须大于等于 1s；leaseUntil 会截断到秒，
+// 与 DATETIME 列精度一致。
 // 返回的 Event.LeaseUntil 必须原样传回 MarkSent / MarkFailed。
 func (s *MySQLStore) Claim(ctx context.Context, now time.Time, lease time.Duration) (*Event, error) {
+	if lease < time.Second {
+		return nil, fmt.Errorf("outbox: lease must be at least 1s, got %s", lease)
+	}
 	// DATETIME 默认无小数精度；MySQL 比较时会把带小数的参数四舍五入到列精度，
 	// 这里主动截断到秒，避免把尚未到期的行提前认领，也保证租约值可被精确回写。
 	now = now.Truncate(time.Second)
 	leaseUntil := now.Add(lease).Truncate(time.Second)
 	var claimed *Event
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		// 先找待发行，找不到再找租约已过期的发送中行。拆成两条查询而不是 OR：
-		// OR + ORDER BY 在 MySQL 上会 filesort，拆开后走 (status, next_retry_at, id) 索引。
-		event, err := s.selectDue(tx, s.status.Pending, now, true)
+		preferExpired := s.claimSeq.Add(1)%s.reclaimEvery == 0
+		event, err := s.selectPreferredDue(tx, now, preferExpired)
 		if err != nil {
 			return err
-		}
-		if event == nil {
-			event, err = s.selectDue(tx, s.status.Sending, now, false)
-			if err != nil {
-				return err
-			}
 		}
 		if event == nil {
 			return nil
@@ -226,6 +283,20 @@ func (s *MySQLStore) Claim(ctx context.Context, now time.Time, lease time.Durati
 		return nil, err
 	}
 	return claimed, nil
+}
+
+func (s *MySQLStore) selectPreferredDue(tx *gorm.DB, now time.Time, preferExpired bool) (*Event, error) {
+	firstStatus, firstPending := s.status.Pending, true
+	secondStatus, secondPending := s.status.Sending, false
+	if preferExpired {
+		firstStatus, firstPending = s.status.Sending, false
+		secondStatus, secondPending = s.status.Pending, true
+	}
+	event, err := s.selectDue(tx, firstStatus, now, firstPending)
+	if err != nil || event != nil {
+		return event, err
+	}
+	return s.selectDue(tx, secondStatus, now, secondPending)
 }
 
 // selectDue 在事务内锁定并读取一条指定状态的到期事件；没有则返回 (nil, nil)。

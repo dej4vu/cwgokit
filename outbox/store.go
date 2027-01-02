@@ -28,7 +28,7 @@ type Event struct {
 //
 // 多实例并发认领由实现方保证互斥（MySQLStore 用 FOR UPDATE SKIP LOCKED）；
 // 实例崩溃后租约过期的发送中行应能被重新认领。库只定义单条认领与写回，
-// 投递循环由业务实现。
+// Relay 负责标准投递循环，业务也可以自行驱动。
 type Store interface {
 	// Claim 认领一条到期事件并置为发送中。没有到期事件时返回 (nil, nil)。
 	// lease 是本次租约时长；实现方应把到期时间写入 Event.LeaseUntil。

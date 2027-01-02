@@ -6,9 +6,11 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -359,5 +361,80 @@ func TestMySQLClaimUsesStatusIndex(t *testing.T) {
 		if strings.Contains(extra, "Using filesort") {
 			t.Errorf("claim query must not filesort, extra=%q", extra)
 		}
+	}
+}
+
+func TestMySQLConcurrentClaimRotatesExpiredSendingWithPending(t *testing.T) {
+	db := openMySQL(t)
+	now := time.Now().Truncate(time.Second)
+	expiredAt := now.Add(-time.Hour)
+	for i := range 20 {
+		insertMySQLEvent(t, db, fmt.Sprintf("expired-%d", i), 1, &expiredAt)
+	}
+	for i := range 100 {
+		insertMySQLEvent(t, db, fmt.Sprintf("pending-%d", i), 0, nil)
+	}
+	store := outbox.NewMySQLStore(
+		db,
+		"event_outbox_it",
+		outbox.Status{Pending: 0, Sending: 1, Sent: 2, Dead: 3},
+		outbox.WithReclaimEvery(2),
+	)
+
+	const (
+		workers    = 4
+		claimLimit = 64
+	)
+	type claimResult struct {
+		event *outbox.Event
+		err   error
+	}
+	results := make(chan claimResult, claimLimit)
+	var next atomic.Int32
+	var wg sync.WaitGroup
+	for range workers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for {
+				if next.Add(1) > claimLimit {
+					return
+				}
+				event, err := store.Claim(context.Background(), now, time.Minute)
+				results <- claimResult{event: event, err: err}
+				if err != nil || event == nil {
+					return
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	close(results)
+
+	var expiredClaims, pendingClaims int
+	ids := make(map[int64]struct{}, claimLimit)
+	for result := range results {
+		if result.err != nil {
+			t.Fatalf("claim: %v", result.err)
+		}
+		if result.event == nil {
+			continue
+		}
+		if _, duplicate := ids[result.event.ID]; duplicate {
+			t.Fatalf("event %d claimed more than once", result.event.ID)
+		}
+		ids[result.event.ID] = struct{}{}
+		switch {
+		case strings.HasPrefix(string(result.event.Payload), "expired-"):
+			expiredClaims++
+		case strings.HasPrefix(string(result.event.Payload), "pending-"):
+			pendingClaims++
+		}
+	}
+	if expiredClaims == 0 {
+		t.Fatal("expired sending events starved under continuous pending load")
+	}
+	if pendingClaims == 0 {
+		t.Fatal("pending events starved while reclaim rotation was active")
 	}
 }
